@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 
 import { backend, pack, packNested, version } from '../index.js';
+import { OrderRunResult, ScenarioVersionPin, compareScenarios, runScenario } from '../simulation.js';
 
 const result = pack({
   items: [
@@ -33,5 +34,10 @@ const nested = packNested({
 });
 assert.deepEqual(nested.levels.map((level) => [level.name, level.result.complete]), [['carton', true], ['pallet', true]]);
 assert.deepEqual(nested.levels[0].result.containers.map((container) => container.container_type), ['single', 'single']);
+
+// The intelligence modules load on Node 16 and compare two scenarios order by order.
+const scenario = (cost) => runScenario('s', new ScenarioVersionPin({ catalogVersion: 1 }), ['order-1'],
+  (orderId) => new OrderRunResult({ orderId, succeeded: true, metrics: { cost } }));
+assert.equal(compareScenarios(scenario(10), scenario(8), { cost: false })[0].winner, 'treatment');
 
 process.stdout.write('legacy Node smoke: PASS\n');

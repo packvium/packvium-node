@@ -7,7 +7,7 @@
 
 import { at, getOr, list } from './json.js';
 import { issue } from './outcome.js';
-import { pyStr } from './pyfmt.js';
+import { pyStr } from '../pyfmt.js';
 
 // `JSON.stringify` escapes exactly the reference's `_id_string` set -- `"`, `\`, the C0 controls
 // (`\b \t \n \f \r` by name, the rest as lowercase `\u00xx`) and a lone surrogate as lowercase

@@ -4,6 +4,42 @@ What changed in `@packvium/engine` on npm, release by release. The format follow
 [Keep a Changelog](https://keepachangelog.com/1.1.0/) and this project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.13.0]
+
+Fallback fixes for `shipping_cost` and compressible items, exact execution plans, and more
+examples.
+
+### Added
+
+- **`docs/GUIDE.md`, `docs/UPGRADING.md` and `docs/ERRORS.md` ship in the package.**
+- **`stacking_groups` and `policy` examples.** `constraints` shows `ground_contact_rule` and
+  `max_stack_density`, and `limits` shows a pallet overhang.
+- **`index.d.ts` types `side_gusset_depth`, `bottom_gusset_depth` and `orientation` on a
+  gusseted bag, and the request's `policy` block.**
+- **The intelligence API as six subpath modules:** `simulation.js`, `recommendations.js`,
+  `outcomes.js`, `holdout.js`, `pareto.js` and `revision-outcomes.js`, with the shared messages,
+  and an `intelligence` example. `@packvium/browser` does not include them.
+
+### Changed
+
+- **Under `shipping_cost` the fallback ranks boxes by projected billed weight,** not purchase
+  cost, as the other engines do.
+- **Under `balanced` the fallback tries one more start** that keeps the leftover floor area
+  small, and uses it only when it beats every other start.
+- **A number with a fractional part, or one past 2^53 − 1, in a policy predicate `value` or in
+  `request.context`** is refused with `expected an exact integer` at its path.
+- **An execution plan refuses a coordinate or score entry that is not an exact integer** with
+  `ExecutionPlanError`, and keeps a `BigInt` score exact. 1.12 truncated `"12.5"` to 12.
+- **Building an execution plan from a malformed result names what is wrong:** a missing `position`, axis, `ticks`, `item_type` or `orientation` by its path (such
+  as `'position.y'`), and a `score` that is not a list as `score must be a list of exact
+  integers`. A whole number written as `12.0` is still read as
+  `12`, because JavaScript's JSON reader cannot tell the two apart.
+
+### Fixed
+
+- **The fallback stacked `compressible` items as rigid blocks under `quality`,** an answer with
+  a crush violation that `validate` refused.
+
 ## [1.12.0]
 
 The money ceiling covers sums, one name and order for unplaced items, and two fallback fixes.

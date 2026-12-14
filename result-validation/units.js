@@ -3,7 +3,7 @@
 import { at, compareCodePoints, get, getNull, isDict, isPythonSpace, pyIntInstance, pyStrip, text } from './json.js';
 import { Ratio, parseFraction } from './num.js';
 import { contract, shape } from './outcome.js';
-import { pyStr } from './pyfmt.js';
+import { pyStr } from '../pyfmt.js';
 
 /** Ticks per unit, in the reference's order. One length tick is 1/16000 mm. */
 export const LENGTH = Object.freeze([

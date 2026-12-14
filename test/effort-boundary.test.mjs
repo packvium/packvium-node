@@ -124,12 +124,13 @@ test('later starts get independent effort budgets after an earlier start spends 
   assertEffortConsistent(request, result);
   assert.equal(result.algorithm.metrics.search_nodes_expanded, 16);
   assert.deepEqual(result.termination.starts.map((start) => [start.started, start.truncated]),
-    [[true, false], [true, false], [true, false], [true, true]]);
+    [[true, false], [true, false], [true, false], [true, false], [true, true]]);
   assert.equal(result.algorithm.effort_limit_reached, false);
   assert.equal(result.termination.any_start_truncated, true);
 
-  // Each of the three item orders completes at its own ceiling. The added block
-  // start also gets sixteen nodes, then stops when it needs a seventeenth.
+  // Each of the three item orders, and the least-residual start on the first, completes at
+  // its own ceiling. The added block start also gets sixteen nodes, then stops when it needs
+  // a seventeenth.
   for (let index = 0; index < 3; index++) {
     const own = packFallback(request, () => 0, null, index);
     assertEffortConsistent(request, own);

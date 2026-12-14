@@ -15,8 +15,8 @@ import {
   PyDict, compareCodePoints, get, hashKey, int, kind, list, pyCmp, pyEq, pyInt, pyIntInstance, sortPy, text, truthy,
 } from '../result-validation/json.js';
 import { Ratio, ceilDiv, fixed6, floorDiv, parseFraction, pyMod, ratioPpm } from '../result-validation/num.js';
-import { floatRepr, pyRepr, strRepr, tuple } from '../result-validation/pyfmt.js';
-import { UNICODE_VERSION } from '../result-validation/nonprintable.js';
+import { floatRepr, pyRepr, strRepr, tuple } from '../pyfmt.js';
+import { UNICODE_VERSION } from '../nonprintable.js';
 import { Refusal } from '../result-validation/outcome.js';
 import { cuboid, hullVolume, rotateHull, vertices } from '../result-validation/geometry.js';
 import { placedHull } from '../result-validation/stacking.js';

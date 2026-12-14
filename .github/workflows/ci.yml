@@ -26,6 +26,13 @@ jobs:
         run: npm run test:legacy
       - if: matrix.node != '16'
         run: npm test
+      - if: matrix.node != '16'
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with: {python-version: "3.12"}
+      - name: Every example prints its recorded output
+        if: matrix.node != '16'
+        shell: bash
+        run: python scripts/check_examples.py --suffix .mjs -- node
 
   package-smoke:
     # Prove the package installs and imports from a clean checkout the way a consumer

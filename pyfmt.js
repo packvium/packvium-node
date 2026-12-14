@@ -6,8 +6,19 @@
  * one issue list be compared across languages byte for byte.
  */
 
-import { strictInt } from './json.js';
 import { nonPrintable } from './nonprintable.js';
+
+/**
+ * `isinstance(value, int) and not isinstance(value, bool)`: the exact integer `value` is, or
+ * `null` when Python would not read it as an `int` literal.
+ */
+export function strictInt(value) {
+  if (typeof value === 'bigint') return value;
+  // Read the decimal JSON literal, not the double's exact binary integer (which can
+  // differ above 2^53 even though the serialized literal has no exponent).
+  if (typeof value === 'number' && Number.isInteger(value) && Math.abs(value) < 1e21) return BigInt(String(value));
+  return null;
+}
 
 /** `str(value)`: a string as itself, anything else as its `repr`. */
 export const pyStr = (value) => (typeof value === 'string' ? value : pyRepr(value));

@@ -24,10 +24,11 @@ const scene = (configuration = {}, items = [cube('a', 10, { quantity: 20 })]) =>
 const startCount = (result) => result.termination.starts.length;
 
 test('balanced and quality run eight orderings by default, fast runs one', () => {
-  assert.equal(startCount(packFallback(scene())), 8);
+  // `balanced` adds one least-residual start to its orderings.
+  assert.equal(startCount(packFallback(scene())), 9);
   assert.equal(startCount(packFallback(scene({ solver_profile: 'fast' }))), 1);
   assert.equal(startCount(packFallback(scene({ solver_profile: 'fast', multi_start_orders: 8 }))), 1);
-  assert.equal(startCount(packFallback(scene({ multi_start_orders: 3 }))), 3);
+  assert.equal(startCount(packFallback(scene({ multi_start_orders: 3 }))), 4);
 });
 
 test('each start gets its own effort budget and reports the selected start counters', () => {
@@ -43,7 +44,7 @@ test('each start gets its own effort budget and reports the selected start count
   assert.equal(result.summary.packed_item_count, 5);
   assert.equal(result.termination.code, 'effort_limit');
   assert.deepEqual(result.termination.starts.map((start) => [start.started, start.truncated]),
-    [[true, true], ...Array.from({ length: 7 }, () => [true, true])]);
+    [[true, true], ...Array.from({ length: 8 }, () => [true, true])]);
 });
 
 test('the public validator accepts budgeted portfolio metrics and rejects a single-start overshoot', () => {

@@ -9,7 +9,7 @@ import {
 } from './json.js';
 import { Refusal, contract, issue, shape } from './outcome.js';
 import { Ratio, abs, ceilDiv, floorDiv, max, min, pyMod, ratioPpm } from './num.js';
-import { intTuple, list as listRepr, pyRepr, pyStr, strRepr, valueTuple } from './pyfmt.js';
+import { intTuple, list as listRepr, pyRepr, pyStr, strRepr, valueTuple } from '../pyfmt.js';
 import { allows, girthBreach, intersectsTags, isRotation, rotated, sortedTags, volumeOf } from './spec.js';
 import {
   SCORE_SCALE, SQUARE_METRE_TICKS, checkCrush, checkDeckSupport, checkRouteRemovalOrder, checkStackDensity, checkStackTopLoad, checkSupportAndLoad,

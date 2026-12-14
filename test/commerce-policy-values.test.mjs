@@ -37,3 +37,34 @@ test('missing fields never match binary operators', () => {
     assert.equal(decision(operator, { a: 1 }, {}).citation, null);
   }
 });
+
+const PREDICATE_VALUE = 'document.policy_rules[0].versions[0].predicates[0].value';
+
+test('a number that is not an exact integer is refused at its path', () => {
+  for (const [value, context, path] of [
+    [2.5, { x: 1 }, PREDICATE_VALUE],
+    [[1, 2.5], { x: 1 }, `${PREDICATE_VALUE}[1]`],
+    [{ b: 0.5, a: [1.5] }, { x: 1 }, `${PREDICATE_VALUE}[a][0]`],
+    [2 ** 53, { x: 1 }, PREDICATE_VALUE],
+    [1, { x: 2.5 }, 'request.context[x]'],
+    [1, { x: { y: [0, 0.1] } }, 'request.context[x][y][1]'],
+    [1, { x: -(2 ** 53) }, 'request.context[x]'],
+  ]) {
+    assert.throws(() => decision('equals', value, context), {
+      name: 'CommerceInputError',
+      message: `${path}: expected an exact integer`,
+    });
+  }
+});
+
+test('a whole float is the integer it spells', () => {
+  const parsed = JSON.parse('{"value": [1, 2.0], "context": {"x": 2.0}}');
+  assert.equal(decision('in', parsed.value, parsed.context).allowed, false);
+  assert.equal(decision('equals', { a: [2] }, { x: { a: [2.0] } }).allowed, false);
+});
+
+test('a __proto__ key in a walked object stays an own key', () => {
+  const value = JSON.parse('{"__proto__": 1}');
+  assert.equal(decision('in', value, { x: '__proto__' }).allowed, false);
+  assert.equal(decision('equals', value, { x: JSON.parse('{"__proto__": 1.0}') }).allowed, false);
+});

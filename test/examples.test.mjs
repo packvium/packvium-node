@@ -16,6 +16,7 @@ import test from 'node:test';
 const PACKAGE = dirname(dirname(fileURLToPath(import.meta.url)));
 const EXAMPLES = join(PACKAGE, 'examples');
 const files = readdirSync(EXAMPLES).filter((name) => name.endsWith('.mjs')).sort();
+const { exports: EXPORTS } = JSON.parse(readFileSync(join(PACKAGE, 'package.json'), 'utf8'));
 
 const mask = (output) => output
   .replace(/("(?:duration_ms|elapsed_ms)":\s*)\d+/g, '$1<masked>')
@@ -38,7 +39,10 @@ for (const name of files) {
     const source = readFileSync(join(EXAMPLES, name), 'utf8');
     assert.match(source, /Run it:/);
     assert.ok(source.includes(`examples/${name}`));
-    assert.match(source, /from ['"]\.\.\/index\.js['"]/);
+    // An example imports the package's own public surface: the main entry, or an exported subpath.
+    const imported = [...source.matchAll(/from ['"]\.\.\/([\w-]+\.js)['"]/g)].map((match) => `./${match[1]}`);
+    assert.ok(imported.some((target) => target === './index.js' || target in EXPORTS),
+      `${name} imports nothing the package exports`);
 
     const first = run(name);
     assert.notEqual(first.trim(), '');

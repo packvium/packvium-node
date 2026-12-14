@@ -77,6 +77,22 @@ function asInteger(value, path) {
   return value;
 }
 
+/**
+ * A predicate value or context entry with every number in it held to `asInteger`. Strings,
+ * booleans and null pass through; lists and objects are walked, an object's keys in code-point
+ * order so the first refusal is the same one in every engine.
+ */
+function asExactValue(value, path) {
+  if (typeof value === 'number') return asInteger(value, path);
+  if (Array.isArray(value)) {
+    return value.map((entry, index) => asExactValue(entry, `${path}[${index}]`));
+  }
+  if (value === null || typeof value !== 'object') return value;
+  // `fromEntries` defines each key as an own property, so a `__proto__` key stays a key.
+  return Object.fromEntries(Object.keys(value).sort(compareCodePoints)
+    .map((key) => [key, asExactValue(value[key], `${path}[${key}]`)]));
+}
+
 function asText(value, path) {
   if (typeof value !== 'string') fail(path, 'expected a string');
   return value;
@@ -288,7 +304,7 @@ function parsePredicates(value, path, scope) {
     }
     const field = asText(fields.field, `${entryPath}.field`);
     if (field === '') fail(entryPath, 'field is required');
-    return { scope, field, operator, value: predicateValue };
+    return { scope, field, operator, value: asExactValue(predicateValue, `${entryPath}.value`) };
   });
 }
 
@@ -551,7 +567,7 @@ export function evaluatePolicy(document, request) {
   checkKeys(fields, 'request', ['scope', 'context'], ['as_of', 'rule_versions']);
   const pin = exactlyOne(fields, ['as_of', 'rule_versions']);
   const scope = asEnum(fields.scope, 'request.scope', POLICY_SCOPES, 'policy scope');
-  const context = asObject(fields.context, 'request.context');
+  const context = asExactValue(asObject(fields.context, 'request.context'), 'request.context');
 
   if (pin === 'as_of') {
     const asOf = asInteger(fields.as_of, 'request.as_of');

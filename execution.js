@@ -5,7 +5,8 @@
  * operator needs *what to do first, and why this carton*. This module turns the first into
  * the second and is built so that it cannot do anything else: it imports no solver and no
  * validator, holds no registry and reads no clock, so the same result yields the same plan
- * forever.
+ * forever. It shares only the Python formatter (`pyfmt.js`) with the validator port, a leaf
+ * that validates nothing, to spell a refused value as the reference does.
  *
  * Held to byte-identical output with `packvium.execution`, `Packvium\Execution\Plan` and
  * `packvium_core::execution`. The spelling they are compared on is RFC 8785
@@ -21,6 +22,7 @@
  */
 
 import { canonicalJson } from './canonical-json.js';
+import { floatRepr, pyStr, strRepr } from './pyfmt.js';
 
 /** The plan's own format tag; not the packing schema's version, and it does not move with it. */
 export const FORMAT = 'packvium-execution-plan/v1';
@@ -39,31 +41,63 @@ export class ExecutionPlanError extends Error {
   }
 }
 
-const integers = (value) => (Array.isArray(value) ? value.map((n) => Math.trunc(Number(n))) : []);
+// A score or a position is exact integers, a BigInt past 2^53 - 1 included. Anything else is
+// refused, as Python refuses it, rather than truncated into a different number.
+const exactInteger = (value, what) => {
+  if (typeof value === 'bigint' || Number.isSafeInteger(value)) return value;
+  throw new ExecutionPlanError(`${what} must be an exact integer, got ${strRepr(pythonStr(value))}`);
+};
 
-/** A reference two languages agree on, for one placement in one container. */
+// Python's `str()` of a refused value. A refused number is spelled as the float the reference
+// reads (`1.5`, `1e+16`). That is exact for a result read with `parseExact`, which keeps every
+// long integer literal a BigInt; after plain `JSON.parse` a whole number past 2^53 - 1 is a
+// float here too, refused where the reference would accept the integer.
+const pythonStr = (value) => (typeof value === 'number' ? floatRepr(value) : pyStr(value ?? null));
+
+// A result's or an alternative's score: absent or null reads as empty, a list as its exact
+// integers, and anything else is refused rather than read as empty. O(n) in the entries.
+const scores = (value) => {
+  if (value === undefined || value === null) return [];
+  if (!Array.isArray(value)) throw new ExecutionPlanError('score must be a list of exact integers');
+  return value.map((entry) => exactInteger(entry, 'score'));
+};
+
+// The refusal every engine gives for a field the reference is built from, named by its path
+// inside the placement, so a null axis and a missing tick each name the field that is wrong.
+const missing = (path) =>
+  new ExecutionPlanError(`placement is missing a field the reference is built from: '${path}'`);
+
+const field = (holder, key, path) => {
+  if (!Object.prototype.hasOwnProperty.call(holder, key) || holder[key] === undefined) throw missing(path);
+  return holder[key];
+};
+
+// A JSON object; a null, a list or any other value is missing.
+const object = (value, path) => {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) throw missing(path);
+  return value;
+};
+
+/**
+ * A reference two languages agree on, for one placement in one container. Checked in the
+ * reference's order: the placement, `position`, `item_type`, `orientation`, then each axis and
+ * its `ticks`, so a placement broken twice is refused for the same field in every engine.
+ */
 export function placementReference(containerIndex, placement) {
-  for (const required of ['item_type', 'orientation']) {
-    if (placement == null || !(required in placement)) {
-      throw new ExecutionPlanError(
-        `placement is missing a field the reference is built from: '${required}'`);
-    }
-  }
+  const position = object(field(object(placement, 'placement'), 'position', 'position'), 'position');
+  const itemType = field(placement, 'item_type', 'item_type');
+  const orientation = field(placement, 'orientation', 'orientation');
   const ticks = {};
   for (const axis of ['x', 'y', 'z']) {
-    const value = placement.position?.[axis]?.ticks;
-    if (value === undefined) {
-      throw new ExecutionPlanError(
-        `placement is missing a field the reference is built from: 'position.${axis}.ticks'`);
-    }
+    const holder = object(field(position, axis, `position.${axis}`), `position.${axis}`);
     // `ticks` is the exact integer; `value`, which the same `exactScalar` also carries, is
     // a rendering, and a reference built on it would depend on how a number was printed.
-    ticks[axis] = Math.trunc(Number(value));
+    ticks[axis] = exactInteger(field(holder, 'ticks', `position.${axis}.ticks`), `position.${axis}.ticks`);
   }
   return {
     container_index: containerIndex,
-    item_type: placement.item_type,
-    orientation: placement.orientation,
+    item_type: itemType,
+    orientation,
     position_ticks: ticks,
   };
 }
@@ -149,7 +183,7 @@ function firstDifference(winner, loser) {
 }
 
 function alternativeOf(index, winnerScore, alternative) {
-  const score = integers(alternative?.score);
+  const score = scores(alternative?.score);
   const difference = firstDifference(winnerScore, score);
   const summary = difference === null
     ? 'This option scored identically to the chosen one on every objective axis; '
@@ -180,7 +214,7 @@ export function buildExecutionPlan(request, result, { loadingOrders = {} } = {})
     throw new ExecutionPlanError('a result without a status is not a validated result');
   }
   const containers = result.containers ?? [];
-  const winnerScore = integers(result.score);
+  const winnerScore = scores(result.score);
 
   const planContainers = containers.map((container, index) => ({
     container_index: index,

@@ -14,7 +14,7 @@
  * - `tag_limits` on a container: pieces carrying a given tag, per container;
  * - `quantity` on a container, and `configuration.max_containers`: how many may be opened;
  * - `pallet_overhang_limit` on a pallet: how far a load may pass the deck's edges;
- * - `deformable_boundary` on a mailer: a flat or gusseted bag, bounded by its film.
+ * - `deformable_boundary` on a mailer: a flat, gusseted or standing bag, bounded by its film.
  *
  * The first three change *where* things go. The next two decide what happens when there
  * is nowhere left, and there the answer is an item left out, never an error. The last two
@@ -154,3 +154,25 @@ const books = [{ id: 'book', quantity: 4, weight: '300 g', allowed_rotations: ['
 summarize('flat bag', solve(books, [pouch({ kind: 'flat_bag' })]));
 summarize('25 mm side gusset', solve(books, [pouch({ kind: 'gusseted_bag', side_gusset_depth: '25' })]));
 console.log('\n  The flat bag closes over two books; the gusset takes a third.');
+
+// A bottom gusset is film folded into the base. Opened, it lets the bag stand up:
+// `orientation: "standing"` packs it in a W x H x L frame whose floor is the opened
+// bottom, so the bag's length becomes its height. Jars that must stay upright are 140 mm
+// tall and the bag is only 120 mm thick lying flat, so flat it takes none. Standing, both
+// jars go in side by side: the side gusset widens the floor loop to a + b <= W + G, and the
+// bottom gusset the girth loop to 2(b + c) <= 2L + K.
+const standUp = (orientation) => ({ id: 'stand-up-pouch', quantity: 1,
+  deformable_boundary: { kind: 'gusseted_bag', side_gusset_depth: '80', bottom_gusset_depth: '120', orientation },
+  inner_dimensions: { length: '300', width: '200', height: '120' } });
+const uprightJars = [{ id: 'jar', quantity: 2, weight: '400 g', keep_upright: true,
+  dimensions: { length: '90', width: '90', height: '140' } }];
+console.log('');
+summarize('gusseted, lying flat', solve(uprightJars, [standUp('flat')]));
+const standing = solve(uprightJars, [standUp('standing')]);
+summarize('gusseted, standing', standing);
+const [bag] = standing.containers;
+const box = (dimensions) => `${dimensions.length.value} x ${dimensions.width.value} x ${dimensions.height.value}`;
+console.log(`      declared ${box(bag.inner_dimensions)} mm, achieved ${box(bag.achieved_dimensions)} mm`);
+console.log('\n  `inner_dimensions` still echoes the declared L x W x H. Placements and');
+console.log('  `achieved_dimensions` are in the standing frame, so 140 is the jars\' height up');
+console.log('  the bag. `standing` without `bottom_gusset_depth` is refused as a bad request.');

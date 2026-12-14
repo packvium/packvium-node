@@ -7,7 +7,7 @@ import {
   at, getNull, getOr, isDict, pyCmp, pyIntInstance, strictInt, truthy,
 } from './json.js';
 import { contract, issue, shape } from './outcome.js';
-import { boolRepr, pyRepr, pyStr, strRepr } from './pyfmt.js';
+import { boolRepr, pyRepr, pyStr, strRepr } from '../pyfmt.js';
 
 const METRICS = ['candidate_points_considered', 'orientations_considered', 'feasible_candidates',
   'collision_checks', 'support_checks', 'space_partitions', 'search_nodes_expanded'];

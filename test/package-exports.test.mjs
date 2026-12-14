@@ -65,6 +65,24 @@ test('visualization scenes resolve by package name', async () => {
   assert.equal(scene.SCENE_FORMAT, 'packvium-visualization-scene/v1');
 });
 
+test('the intelligence modules resolve by package name', async () => {
+  const surface = {
+    'pareto.js': ['CandidateResult', 'ProfileReport', 'dominates', 'generateReport', 'ParetoReportError'],
+    'simulation.js': ['ScenarioVersionPin', 'OrderRunResult', 'ScenarioResult', 'runScenario', 'compareScenarios'],
+    'recommendations.js': ['Recommendation', 'proposeRecommendation', 'approve', 'approveCatalog', 'approvePolicy'],
+    'outcomes.js': ['OutcomeEvent', 'OutcomeLedger', 'UnsupportedOutcomeFieldError'],
+    'revision-outcomes.js': ['revisionOutcomeEvents', 'recordRevision'],
+    'holdout.js': ['evaluateOnHistory', 'ValidationVerdict', 'OrderEvaluationArtifact', 'HoldoutEvaluation'],
+  };
+  for (const [subpath, names] of Object.entries(surface)) {
+    const module = await import(`${manifest.name}/${subpath}`);
+    for (const name of names) assert.equal(typeof module[name], 'function', `${subpath} ${name}`);
+  }
+  // Their shared helpers are internal: published, because every module imports them, not exported.
+  assert.ok(manifest.files.includes('intelligence-support.js'), '"files" does not publish intelligence-support.js');
+  assert.ok(!('./intelligence-support.js' in manifest.exports), 'intelligence-support.js is not public API');
+});
+
 test('a module an export imports is published even when it is not exported itself', () => {
   // `canonical-json.js` is internal: absent from `exports` on purpose, but `artifacts.js` and
   // `execution.js` import it, so a tarball without it would break both at load time.

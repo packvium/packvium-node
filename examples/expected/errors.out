@@ -1,0 +1,82 @@
+
+==============================================================================
+1. One error type, four fields to read
+==============================================================================
+
+quantity of zero
+  reason  below_minimum
+  field   /items/0/quantity
+  detail  must be at least 1
+  message invalid_request: /items/0/quantity: must be at least 1
+
+a string where a count belongs
+  reason  wrong_type
+  field   /items/0/quantity
+  detail  must be an integer
+  message invalid_request: /items/0/quantity: must be an integer
+
+a missing dimension
+  reason  missing_field
+  field   /items/0/dimensions/height
+  detail  is required
+  message invalid_request: /items/0/dimensions/height: is required
+
+a negative width
+  reason  negative_measure
+  field   /containers/0/inner_dimensions/width
+  detail  cannot be negative
+  message invalid_request: /containers/0/inner_dimensions/width: cannot be negative
+
+an unknown unit
+  reason  invalid_unit
+  field   /units/length
+  detail  has an unknown unit "furlong"
+  message invalid_request: /units/length: has an unknown unit "furlong"
+
+the same container id twice
+  reason  duplicate_id
+  field   /containers/1/id
+  detail  repeats the id "box"
+  message invalid_request: /containers/1/id: repeats the id "box"
+
+a profile that does not exist
+  reason  not_allowed
+  field   /configuration/solver_profile
+  detail  must be one of ["fast","balanced","quality","exact_small"]
+  message invalid_request: /configuration/solver_profile: must be one of ["fast","balanced","quality","exact_small"]
+
+a support ratio above 1
+  reason  above_maximum
+  field   /items/0/minimum_support_ratio
+  detail  must be at most 1
+  message invalid_request: /items/0/minimum_support_ratio: must be at most 1
+
+  Branch on `reason` (a closed set) and `field` (a JSON Pointer into the request
+  you sent); show the message to a person. `error.code` is `invalid_request`, and
+  each is also a RangeError, so code that already catches RangeError still works.
+
+==============================================================================
+2. JavaScript numbers: what is and is not an integer here
+==============================================================================
+  quantity 2.0      -> packed 2
+  quantity 2.5      -> wrong_type: must be an integer
+  quantity 2 ** 53  -> above_maximum: must be at most 9007199254740991
+  same, as JSON text -> above_maximum: must be at most 9007199254740991
+
+  pointer /containers/0/tag_limits/cold~1chain names the tag 'cold/chain'
+
+==============================================================================
+3. Fixed placements that cannot hold, and fields not implemented yet
+==============================================================================
+  invalid_fixed_placement / cannot_hold at /fixed_placements
+  invalid_fixed_placement: collision: mug#1 with mug#2
+
+  unsupported_feature: container.pallet_overhang_limit+axles
+
+==============================================================================
+4. Not an error: a valid request that does not fit completely
+==============================================================================
+  status best_found, 2 packed
+  ladder#1: no_compatible_container_dimensions (proven)
+
+  Nothing was thrown. What was left out, and why, is part of the answer.
