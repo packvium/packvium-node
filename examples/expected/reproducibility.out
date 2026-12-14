@@ -1,0 +1,42 @@
+
+==============================================================================
+1. A budget the search never reaches
+==============================================================================
+
+  max_candidates_evaluated: 1000000
+    status             feasible
+    termination        complete
+    effort limit hit   false
+    time limit hit     false
+    candidates counted 1397
+    packed / left out  35 / 0 in 3 carton(s)
+
+  The search finished on its own. The budget only matters if it would run away,
+  and the 60 s clock only matters if the budget itself takes that long.
+
+==============================================================================
+2. A budget that cuts the search short -- and still repeats exactly
+==============================================================================
+
+  max_candidates_evaluated: 50
+    status             best_found
+    termination        effort_limit
+    effort limit hit   true
+    time limit hit     false
+    candidates counted 50
+    packed / left out  22 / 13 in 1 carton(s)
+    reasons            effort_limit
+
+  Items the search never reached are reported as `effort_limit`, not as items
+  that do not fit. The next run stops at exactly the same candidate:
+    generous  run 1 ce4a0a1252696cae  run 2 ce4a0a1252696cae  identical: true
+    tight     run 1 a750242551eac4ef  run 2 a750242551eac4ef  identical: true
+
+==============================================================================
+3. How to tell, from the result alone, whether to trust a rerun
+==============================================================================
+  generous: finished -- a rerun gives the same answer
+  tight:    stopped by the budget -- partial, but a rerun gives the same answer
+
+  `algorithm.time_limit_reached` and `algorithm.effort_limit_reached` never both
+  hold. Check the first before you cache, compare or audit a result.

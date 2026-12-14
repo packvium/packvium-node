@@ -28,7 +28,7 @@ import {
 import { materialize } from './lattice.js';
 import { checkPlacementIds } from './placement-ids.js';
 import { Refusal, contract, issue, shape } from './outcome.js';
-import { pyStr, strRepr } from './pyfmt.js';
+import { pyStr, strRepr } from '../pyfmt.js';
 import { checkFixedPlacements, checkGroups, checkObjective, checkSolverSelection } from './objective.js';
 import { parseContainers, parseItems } from './spec.js';
 import { LENGTH, lengthUnit, ratioOf, toTicks } from './units.js';

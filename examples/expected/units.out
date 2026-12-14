@@ -1,0 +1,14 @@
+fractional inches
+  status: feasible
+  plank#1   at ticks (0, 0, 0)  = (0, 0, 0) in
+  plank#2   at ticks (0, 3454400, 0)  = (0, 8.5, 0) in
+
+one tick decides it
+  container 100 mm exactly     -> placed
+  container one tick shorter   -> refused: no_compatible_container_dimensions
+
+where JavaScript stops being exact
+  Number.MAX_SAFE_INTEGER = 9007199254740991  (2^53 - 1)
+  and past it: 2^53 + 1 === 2^53 is true
+  volume 1000000000000    -> 1000000000000000 minor units
+  volume 1000000000000000 -> refused: quote amount 1000000000000000000 is above 9007199254740991 and cannot be represented exactly

@@ -1,0 +1,15 @@
+as packed:
+    crate#1  41000 g   anvil, anvil, pillow, pillow
+    crate#2   1000 g   pillow, pillow
+
+rebalanced (improved: true):
+    crate#1  21000 g   anvil, pillow, pillow
+    crate#2  21000 g   pillow, pillow, anvil
+
+moves:
+    anvil#1 from crate#1 to crate#2
+
+with maxMoves: 0 -> improved: false, 0 moves
+
+The container count and every item stay the same; only who carries what changes.
+An empty move list means no move made the spread strictly narrower and stayed valid.

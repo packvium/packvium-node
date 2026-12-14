@@ -5,7 +5,7 @@ import {
   PyDict, at, getNull, getOr, has, hashKey, isDict, list, pyCmp, pyEq, pyIntInstance, text, truthy,
 } from './json.js';
 import { issue, shape } from './outcome.js';
-import { pyRepr, pyStr, strRepr } from './pyfmt.js';
+import { pyRepr, pyStr, strRepr } from '../pyfmt.js';
 import { girthBreach, holds, intersectsTags, rotationAxes } from './spec.js';
 
 export function checkStructure(result, issues) {

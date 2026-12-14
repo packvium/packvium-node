@@ -2877,9 +2877,9 @@ test('every requested restart runs and is recorded', () => {
   const one = build(1);
   const eight = build(8);
   // Two item types and nothing the lattice cannot express: each run ends with the block
-  // start `balanced` adds to its own.
+  // start `balanced` adds to its own, and eight orderings add the least-residual start too.
   assert.equal(one.termination.starts.length, 2);
-  assert.equal(eight.termination.starts.length, 9);
+  assert.equal(eight.termination.starts.length, 10);
   assert.equal(eight.termination.starts.every((start) => start.started), true);
   assert.equal(eight.termination.starts.filter((start) => start.selected).length, 1);
 });
@@ -2925,13 +2925,14 @@ test('all restarts share one absolute deadline and preserve unstarted records', 
     { configuration: { multi_start_orders: 3, time_limit_ms: 1 } },
   ), () => ++tick);
 
-  // The three orderings, then the block start `balanced` adds: it never began either.
+  // The three orderings, the least-residual start and the block start `balanced` adds:
+  // none of the last four began.
   assert.deepEqual(result.termination.starts.map((start) => start.id), [
     'javascript_fallback', 'javascript_fallback:seeded_1', 'javascript_fallback:seeded_2',
-    'homogeneous_blocks:javascript_fallback',
+    'javascript_fallback:least_residual', 'homogeneous_blocks:javascript_fallback',
   ]);
   assert.equal(result.termination.starts.filter((start) => start.started).length, 1);
-  assert.equal(result.termination.starts.filter((start) => !start.started).length, 3);
+  assert.equal(result.termination.starts.filter((start) => !start.started).length, 4);
   assert.equal(result.algorithm.solver, 'javascript_fallback');
   assert.equal(result.termination.global_deadline_reached, true);
   assert.equal(result.termination.code, 'time_limit');
@@ -2971,13 +2972,15 @@ test('a start never repeats an earlier start\'s item-type order', () => {
 
   // Conformance `regression-stacking-under`, inlined so the published package, which ships
   // no conformance tree, runs the same check: the sixth start repeats an earlier order, so
-  // its start runs the first order with its second and third items swapped. That neighbour
-  // does not strictly beat the fifth start's answer, so the fifth start keeps it.
+  // its start runs the first order with its second and third items swapped. Neither that
+  // neighbour nor the least-residual start strictly beats the fifth start's answer, so the
+  // fifth start keeps it.
   const result = packFallback(stackingUnderRequest);
   const ids = result.termination.starts.map((start) => start.id);
   assert.deepEqual(ids, [
     'javascript_fallback', 'javascript_fallback:seeded_1', 'javascript_fallback:seeded_2', 'javascript_fallback:seeded_3',
     'javascript_fallback:seeded_4', 'javascript_fallback:seeded_6', 'javascript_fallback:seeded_7', 'javascript_fallback+swap-1',
+    'javascript_fallback:least_residual',
   ]);
   assert.equal(result.algorithm.solver, 'javascript_fallback:seeded_4');
   assert.deepEqual(result.score, [0, 1, 74, 557470, 992647]);
@@ -3289,7 +3292,8 @@ test('the added block start stays out where it does not belong', () => {
 test('the added block start joins a multi-start run once, after every ordering', () => {
   const result = packFallback(cartons('balanced', { multi_start_orders: 3 }));
   assert.deepEqual(startIds(result), [
-    'javascript_fallback', 'javascript_fallback:seeded_1', 'javascript_fallback:seeded_2', blockStartId,
+    'javascript_fallback', 'javascript_fallback:seeded_1', 'javascript_fallback:seeded_2',
+    'javascript_fallback:least_residual', blockStartId,
   ]);
   assert.equal(result.algorithm.solver, blockStartId);
   assert.equal(result.summary.container_count, 1);
@@ -3485,6 +3489,21 @@ test('plan-beam dominance keys and their tie-break cannot be fooled by a separat
   assert.ok(compareIdLists(['box'], ['box-a']) < 0);
   assert.ok(compareIdLists(['a'], ['a', 'b']) < 0);
   assert.equal(compareIdLists(['a', 'b'], ['a', 'b']), 0);
+});
+
+test('plan-beam ties on every other key break on packed container ids, per type and in code points (A13-03)', () => {
+  const { packedContainerIds, compareBeamKeys } = __planBeamForTests;
+  const opened = (...types) => ({ packed: types.map((id, seq) => ({ tmpl: { id }, seq: seq + 1 })) });
+  // Numbered per type in opening order, not by the beam's running sequence.
+  assert.deepEqual(packedContainerIds(opened('a', 'b', 'a')), ['a#1', 'b#1', 'a#2']);
+  const key = (packed) => ({ bound: [0, 1n], remaining: ['x'], packed });
+  // Python compares the ids as text: `#10` before `#9`.
+  assert.ok(compareBeamKeys(key(['box#10']), key(['box#9'])) < 0);
+  // Code points, not UTF-16 units: U+FF5E sorts before the astral U+1F600.
+  assert.ok(compareBeamKeys(key(['\uff5e#1']), key(['\u{1F600}#1'])) < 0);
+  assert.equal(compareBeamKeys(key(['box#1']), key(['box#1'])), 0);
+  // The earlier keys still decide first.
+  assert.ok(compareBeamKeys({ ...key(['box#9']), remaining: ['a'] }, key(['box#10'])) < 0);
 });
 
 test('verifyLoadingPrefixBusinessRules catches out-of-z-order floor box sliding under an elevated box', () => {

@@ -15,6 +15,7 @@
 
 import { compareCodePoints } from '../commerce-model.js';
 import { contract, shape } from './outcome.js';
+import { strictInt } from '../pyfmt.js';
 
 export { compareCodePoints };
 
@@ -22,19 +23,10 @@ const hasOwn = Object.prototype.hasOwnProperty;
 
 export const isDict = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
 
-/** The exact integer `value` is, or `null` when Python would not read it as an `int` literal. */
-function integerOf(value) {
-  if (typeof value === 'bigint') return value;
-  // Read the decimal JSON literal, not the double's exact binary integer (which can
-  // differ above 2^53 even though the serialized literal has no exponent).
-  if (typeof value === 'number' && Number.isInteger(value) && Math.abs(value) < 1e21) return BigInt(String(value));
-  return null;
-}
-
 export function kind(value) {
   if (value === null) return 'null';
   if (typeof value === 'boolean') return 'a boolean';
-  if (integerOf(value) !== null) return 'an integer';
+  if (strictInt(value) !== null) return 'an integer';
   if (typeof value === 'number') return 'a number';
   if (typeof value === 'string') return 'a string';
   return Array.isArray(value) ? 'a list' : 'an object';
@@ -101,11 +93,10 @@ export const optInt = (value, what) => (value === null ? null : int(value, what)
 /** `isinstance(value, int)`, which a boolean satisfies: the integer, or `null`. */
 export function pyIntInstance(value) {
   if (typeof value === 'boolean') return value ? 1n : 0n;
-  return integerOf(value);
+  return strictInt(value);
 }
 
-/** `isinstance(value, int) and not isinstance(value, bool)`: the integer, or `null`. */
-export const strictInt = (value) => integerOf(value);
+export { strictInt };
 
 /** Python's `int(value)`: a number truncates, a string parses as a base-10 literal. */
 export function pyInt(value, what) {
@@ -155,7 +146,7 @@ export function truthy(value) {
 /** A value as a number Python would compare, or `null` when it is not one. */
 function numberOf(value) {
   if (typeof value === 'boolean') return { integer: value ? 1n : 0n };
-  const integer = integerOf(value);
+  const integer = strictInt(value);
   if (integer !== null) return { integer };
   return typeof value === 'number' ? { float: value } : null;
 }
@@ -220,7 +211,7 @@ export function sortPy(values) {
 export function hashKey(value) {
   if (typeof value === 'boolean') return value ? 'n1' : 'n0';
   if (typeof value === 'bigint') return `n${value}`;
-  if (typeof value === 'number') return Number.isInteger(value) ? `n${integerOf(value) ?? BigInt(value)}` : `f${value}`;
+  if (typeof value === 'number') return Number.isInteger(value) ? `n${strictInt(value) ?? BigInt(value)}` : `f${value}`;
   if (value === null) return 'null';
   if (typeof value === 'string') return `s${value}`;
   throw shape(`${kind(value)} is unhashable`);

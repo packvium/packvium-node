@@ -1801,6 +1801,18 @@ const noTieBreak=()=>0;
 // the first allowed rotation; enumeration order is that choice, so only a hull, whose
 // rotations Rust keeps apart, compares rotations -- by canonical table index, never by name
 // (1.10: `+`/`-` codes would sort by punctuation, and JS strings order by UTF-16 units).
+// The reference engine's key (Python's `_candidate_score`), for the one `balanced`
+// start that ranks by it: lowest origin, then the lowest new top, then the least residual
+// footprint `rx*ry + rz`, then y and x, equal keys falling to enumeration order. The far
+// corner can seat an item along the wall it is shortest against and strand the row beside
+// it; this key keeps the row whole. The product leaves 2^53 on a long container, so past
+// that it is compared in BigInt, never rounded (S-08). `top` is the sweep's current top.
+function residualRanker([innerX,innerY,innerZ],top){
+  const residual=c=>{const rx=innerX-c.x-c.ed[0],ry=innerY-c.y-c.ed[1],rz=innerZ-c.z-c.ed[2],sum=rx*ry+rz;
+    return Number.isSafeInteger(sum)?sum:BigInt(rx)*BigInt(ry)+BigInt(rz)};
+  return (a,b)=>{const left=residual(a),right=residual(b);
+    return a.z-b.z||Math.max(top,a.z+a.ed[2])-Math.max(top,b.z+b.ed[2])
+      ||(left<right?-1:left>right?1:0)||a.y-b.y||a.x-b.x}}
 function compareFarCorner(a,b){const ae=a.ed,be=b.ed;
   return (a.z+ae[2])-(b.z+be[2])||(a.y+ae[1])-(b.y+be[1])||(a.x+ae[0])-(b.x+be[0])
     ||a.z-b.z||a.y-b.y||a.x-b.x
@@ -2252,6 +2264,12 @@ function planSignature(plan){
   const inventory=[...plan.inventory.entries()].sort(([left],[right])=>compareCodePoints(left,right));
   return JSON.stringify([plan.remaining.map(i=>i.id),inventory]);
 }
+/** A plan's packed container ids as Python spells them, `<type>#<n>` with n counted per type in
+ *  opening order: the beam's own `seq` runs across types and is renumbered only at the end. O(c). */
+function packedContainerIds(plan){const counts=new Map();
+  return plan.packed.map(c=>{const n=(counts.get(c.tmpl.id)??0)+1;counts.set(c.tmpl.id,n);return `${c.tmpl.id}#${n}`})}
+/** Two plans' beam keys in Python's order: bound score, then remaining ids, then packed container ids. */
+function compareBeamKeys(left,right){return compareScore(left.bound,right.bound)||compareIdLists(left.remaining,right.remaining)||compareIdLists(left.packed,right.packed)}
 // A billed weight in the vector can be a `BigInt` past 2^53 - 1, so positions compare, never subtract.
 function compareScore(left,right){for(let i=0;i<Math.max(left.length,right.length);i++){const a=left[i]??0,b=right[i]??0;if(a<b)return -1;if(a>b)return 1}return 0}
 
@@ -2522,11 +2540,23 @@ function compactGridResult(req,{measures,u,ou,ow,clear,objective,dimensionalWeig
       // containers, cost, unused volume and height, and template order took the box
       // holding five, leaving a remainder of five no box fits exactly. Packing more when
       // nothing else distinguishes the choice cannot leave a worse remainder.
-      return [Math.ceil(remaining/capacity),plan.template.cost_minor??0,unusedPpm,heightPpm,
+      const copies=Math.ceil(remaining/capacity);
+      // `shipping_cost` ranks billed weight before the container count. Ranking
+      // this template by the boxes' purchase cost instead chose a roomy box that bills
+      // 12.8 kg over a snug one that bills 5.4 kg for the same eight items. The projected
+      // total bills every full copy at its own payload and the last at the remainder. O(1).
+      if(objective==='shipping_cost'){
+        const dimensional=dimensionalWeight(plan.template.outerD),full=Math.floor(remaining/capacity),rest=remaining%capacity;
+        const billedFor=n=>heavier(weight*BigInt(n)+plan.template.tare,dimensional);
+        const projected=billedFor(capacity)*BigInt(full)+(rest>0?billedFor(rest):0n);
+        return [projected,copies,unusedPpm,heightPpm,-count,templates.indexOf(plan.template)];
+      }
+      return [copies,plan.template.cost_minor??0,unusedPpm,heightPpm,
         -count,templates.indexOf(plan.template)];
     };
+    // Keys mix numbers and a BigInt billed weight, so compare rather than subtract.
     const plan=plans.filter(p=>p.opened<p.available).map(p=>({p,key:rank(p)}))
-      .sort((a,b)=>{for(let i=0;i<a.key.length;i++)if(a.key[i]!==b.key[i])return a.key[i]-b.key[i];return 0})
+      .sort((a,b)=>{for(let i=0;i<a.key.length;i++)if(a.key[i]!==b.key[i])return a.key[i]<b.key[i]?-1:1;return 0})
       .map(entry=>entry.p)[0];
     if(plan==null)break;
     // Asked only once another batch would be counted, so a budget used exactly is not a stop.
@@ -2656,15 +2686,15 @@ function seededOrder(items,seed,startIndex){
 }
 // What a start adds to its solver's name: nothing for the first ordering, its index for a
 // later one, and the swapped position for a neighbour run in a start a repeat freed.
-function startSuffix(index,swapAt=null){
-  return (index===0?'':`:seeded_${index}`)+(swapAt===null?'':`+swap-${swapAt}`)
+function startSuffix(index,swapAt=null,leastResidual=false){
+  return (index===0?'':`:seeded_${index}`)+(swapAt===null?'':`+swap-${swapAt}`)+(leastResidual?':least_residual':'')
 }
-function startRecordId(solverAlias,index,swapAt=null){
+function startRecordId(solverAlias,index,swapAt=null,leastResidual=false){
   const solver=solverAlias?`${solverAlias}:javascript_fallback`:'javascript_fallback';
-  return solver+startSuffix(index,swapAt)
+  return solver+startSuffix(index,swapAt,leastResidual)
 }
-function unstartedRecord(solverAlias,index,globalDeadlineReached,swapAt=null){return {
-  id:startRecordId(solverAlias,index,swapAt),started:false,completed:false,truncated:false,selected:false,
+function unstartedRecord(solverAlias,index,globalDeadlineReached,swapAt=null,leastResidual=false){return {
+  id:startRecordId(solverAlias,index,swapAt,leastResidual),started:false,completed:false,truncated:false,selected:false,
   global_deadline_reached:globalDeadlineReached,
 }}
 /** The neighbour orders the starts a repeated item-type sequence freed run, as
@@ -2838,7 +2868,7 @@ function subtractBlock(spaces,box,metrics){metrics.space_partitions+=spaces.leng
 // `test/result-writer.test.mjs`.
 export const __resultWriterForTests=Object.freeze({decimalString,usedVolume,validNesting,occupiedVolume});
 export const __ratiosForTests=Object.freeze({scaledRatio,supportPpm,sixPlaces,doubleFraction,ratioDouble,ratioPlaces});
-export const __planBeamForTests=Object.freeze({compareIdLists,planSignature});
+export const __planBeamForTests=Object.freeze({compareIdLists,planSignature,packedContainerIds,compareBeamKeys});
 export const __blockGroupForTests=Object.freeze({nodes:blockGroupNodes,stop:blockStopNode,best:blockGroupBest,typeTally:blockTypeTally,
   space:blockSpace,subtract:subtractBlock});
 // The engine's own unit tables and parser, handed to the preflight so a measure means there
@@ -3122,21 +3152,28 @@ if(startIndex===null&&multiStartOrders>1){
   const neighbours=neighbourStarts(ownStarts,seen,freed,plannedStarts);
   let neighboursRun=0;
   for(const {index,swapAt} of neighbours){if(deadline.expired())break;runStart(child,index,{seen:null,swapAt,sequence:null,swappable:[]},{index,swapAt});neighboursRun++}
+  // One more start on the first order, ranked by the reference key, after every own
+  // start and neighbour and before the block start, so a restart budget drops it right after
+  // the block start. Like a neighbour it wins only by strictly beating every other answer.
+  const residualStart=profile==='balanced'&&solverAlias===null&&!stagedPlanSearch&&(req.configuration?.container_plan_beam_width??1)<=1
+    &&restartLimit>plannedStarts+(addsBlockStart?1:0);
+  const residualRan=residualStart&&!deadline.expired()&&runStart(child,0,{seen:null,swapAt:null,sequence:null,swappable:[],leastResidual:true},{index:0,swapAt:null,leastResidual:true});
   // Ties go to the earlier run, and the neighbours run last: one counts only where it
   // strictly beats every other answer, so it can improve the answer but never replace an
   // equal one.
   let winnerIndex=0;for(let index=1;index<runs.length;index++)if(compareScore(runs[index].score,runs[winnerIndex].score)<0)winnerIndex=index;
   const winner=runs[winnerIndex],globalDeadlineReached=deadline.expired();
   const starts=runs.map((run,index)=>({
-    ...run.termination.starts[0],id:startRecordId(solverAlias,labels[index].index,labels[index].swapAt),selected:index===winnerIndex,
+    ...run.termination.starts[0],id:startRecordId(solverAlias,labels[index].index,labels[index].swapAt,labels[index].leastResidual),selected:index===winnerIndex,
     global_deadline_reached:run.termination.starts[0].global_deadline_reached||globalDeadlineReached,
   }));
   for(let index=reached;index<plannedStarts;index++)starts.push(unstartedRecord(solverAlias,index,globalDeadlineReached));
   if(stagedPlanSearch&&refined===0)starts.push(unstartedRecord(solverAlias,plannedStarts,globalDeadlineReached));
   for(const {index,swapAt} of neighbours.slice(neighboursRun))starts.push(unstartedRecord(solverAlias,index,globalDeadlineReached,swapAt));
+  if(residualStart&&!residualRan)starts.push(unstartedRecord(solverAlias,0,globalDeadlineReached,null,true));
   winner.termination=aggregateTermination(starts);
   if(winner.algorithm.effort_limit_reached&&!winner.algorithm.time_limit_reached&&!globalDeadlineReached)winner.termination.code='effort_limit';
-  const suffix=startSuffix(labels[winnerIndex].index,labels[winnerIndex].swapAt);
+  const suffix=startSuffix(labels[winnerIndex].index,labels[winnerIndex].swapAt,labels[winnerIndex].leastResidual);
   if(suffix)winner.algorithm={...winner.algorithm,solver:`${winner.algorithm.solver}${suffix}`};
   return finalizeOutermost(winner);
 }
@@ -3418,7 +3455,8 @@ const sweepCandidates=(tmpl,item,state,candidates,index,used,width,supportRatioP
   // The grid stands down for a pallet as the reference's does, to the extreme-point order.
   const alias=solverAlias==='grid'&&tmpl.deck!=null?'extreme_points':solverAlias;
   const farCornerRanked=alias!=='grid'&&!routeSensitive;
-  const tieBreak=farCornerRanked?compareFarCorner:alias==='grid'?compareOriginFirst:compareRouteFirst;
+  const tieBreak=!farCornerRanked?alias==='grid'?compareOriginFirst:compareRouteFirst
+    :startOrder?.leastResidual?residualRanker(tmpl.d,state.placements.reduce((top,p)=>Math.max(top,p.z+p.ed[2]),0)):compareFarCorner;
   // Everything that is a function of (item, rotation) alone -- the rotated envelope, the
   // volume it occupies, its hull -- is computed once per sweep here rather than once per
   // point, the class of waste docs/PERFORMANCE-PRACTICE.md ranks first. The volume gate is
@@ -3833,7 +3871,11 @@ const homogeneousBlocksSupported=()=>policyRules.length===0&&globalSupportRatio=
     &&i.supportPpm===0&&(i.groundRule==null||i.groundRule==='free')&&i.nesting==null&&i.stopIndex==null
     // Block-on-block contacts would need a second implementation of the stacking-group
     // rule; the per-item search already walks every edge.
-    &&i.accepts==null);
+    &&i.accepts==null
+    // A block reads its items as rigid nominal boxes: a compressible column would be
+    // stacked with no crush check, and a hull by its bounding box. Python, PHP and Rust
+    // gate their block solvers on the same shape (A13-01).
+    &&i.shapeType==='rigid_cuboid');
 // The distinct rotations of one item type, with what every lattice of them shares.
 const blockLattices=prototype=>{const seen=new Set(),lattices=[];
   for(const rotation of prototype.rots){const pd=rotate(prototype.d,rotation),physicalKey=pd.join(':');if(seen.has(physicalKey))continue;seen.add(physicalKey);
@@ -3957,7 +3999,7 @@ const packBlocksIntoTemplate=(tmpl,itemsRemaining)=>{if(!homogeneousBlocksSuppor
 // box and never checks what a block rests on, so a hull, a compressible item and a
 // request-wide support ratio are left to the per-item search.
 if(addedBlockStart&&!(homogeneousBlocksSupported()&&globalSupportPpm===0
-  &&items.every(i=>i.shapeType==='rigid_cuboid'&&i.priority===items[0].priority&&(objective!=='maximum_value'||i.value===items[0].value))))return null;
+  &&items.every(i=>i.priority===items[0].priority&&(objective!=='maximum_value'||i.value===items[0].value))))return null;
 const packIntoTemplate=solverAlias==='exact_small'?packExactIntoTemplate:solverAlias==='homogeneous_blocks'?packBlocksIntoTemplate:containerPlanBeamWidth>1?packBeamIntoTemplate:tryPackIntoTemplate;
 const planScore=(plan,unpacked=plan.remaining)=>{let cost=0,unused=0,height=0,billable=0n,landed=0,achieved=0;
   for(const state of plan.packed){cost+=state.tmpl.cost_minor??0;const inner=volume(state.tmpl.d),used=usedVolume(state.placements);unused+=Number((inner-used)*1000000n/inner);
@@ -4073,7 +4115,9 @@ if(containerPlanBeamWidth>1&&solverAlias!=='exact_small'){
     if(exhausted||!expansions.length)break;
     const dominant=new Map();for(const plan of expansions){const signature=planSignature(plan);
       const previous=dominant.get(signature);if(!previous||compareScore(planScore(plan,[]),planScore(previous,[]))<0)dominant.set(signature,plan)}
-    beam=[...dominant.values()].sort((a,b)=>compareScore(planBound(a),planBound(b))||compareIdLists(a.remaining.map(i=>i.id),b.remaining.map(i=>i.id))).slice(0,containerPlanBeamWidth)}
+    // Keyed once per plan, O(n + c), so a comparison costs no score or id list rebuild.
+    beam=[...dominant.values()].map(plan=>({plan,bound:planBound(plan),remaining:plan.remaining.map(i=>i.id),packed:packedContainerIds(plan)}))
+      .sort(compareBeamKeys).slice(0,containerPlanBeamWidth).map(keyed=>keyed.plan)}
   packed.splice(0,packed.length,...incumbent.packed);remaining.splice(0,remaining.length,...incumbent.remaining);seq=incumbent.seq;
 }else while(remaining.length&&packed.length<maxContainers&&!fixedReached){
   if(deadline.expired()){timeLimitReached=true;break}

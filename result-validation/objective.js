@@ -9,7 +9,7 @@ import {
 } from './json.js';
 import { ceilDiv, floorDiv, max } from './num.js';
 import { contract, issue, shape } from './outcome.js';
-import { intList, pyRepr, pyStr, valueTuple } from './pyfmt.js';
+import { intList, pyRepr, pyStr, valueTuple } from '../pyfmt.js';
 import { volumeOf } from './spec.js';
 import { SCORE_SCALE } from './stacking.js';
 import { LENGTH, TICKS_PER_GRAM, WEIGHT, perUnit, toTicks } from './units.js';

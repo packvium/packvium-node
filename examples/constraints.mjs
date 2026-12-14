@@ -139,6 +139,33 @@ console.log('\ngroup — one member cannot be placed, so none of them is');
 solve('without', kit({}), shelf);
 solve('with', kit({ group: 'assembly' }), shelf);
 
+// `ground_contact_rule` says how many items an item above the floor may rest on. The
+// default, `free`, checks nothing. `single` means exactly one supporter, so a plank laid
+// across two blocks is refused. Here the plank does not fit beside them, so it opens a
+// second bench and lies on its floor.
+const bench = [{ id: 'bench', inner_dimensions: { length: '400', width: '200', height: '400' } }];
+const block = { id: 'block', quantity: 2, dimensions: { length: '200', width: '200', height: '200' },
+  weight: { value: '2', unit: 'kg' }, must_be_on_floor: true };
+const plank = (rule) => ({ id: 'plank', quantity: 1, dimensions: { length: '400', width: '200', height: '50' },
+  weight: { value: '3', unit: 'kg' }, allowed_rotations: ['LWH'], ...rule });
+
+console.log('\nground_contact_rule -- a plank across two blocks');
+solve('default (free)', [block, plank({})], bench);
+solve('single', [block, plank({ ground_contact_rule: 'single' })], bench);
+
+// `max_stack_density` is a floor-loading limit on the container: weight per square metre
+// of base area, checked at every level of a stack. A 500 x 500 mm base is 0.25 m2, so
+// 250 kg per m2 allows 62.5 kg on it. Three 25 kg sacks are 75 kg, and the third sack
+// needs a second floor.
+const mezzanine = (rule) => [{ id: 'mezzanine', inner_dimensions: { length: '500', width: '500', height: '1000' },
+  ...rule }];
+const cement = { id: 'cement', quantity: 3, dimensions: { length: '500', width: '500', height: '200' },
+  weight: { value: '25', unit: 'kg' } };
+
+console.log('\nmax_stack_density -- how much weight a floor may bear per square metre');
+solve('without', [cement], mezzanine({}));
+solve('with', [cement], mezzanine({ max_stack_density: { value: '250', unit: 'kg' } }));
+
 // Every reason code above is structured, not prose: `reason` is a stable identifier and
 // `proof` carries the observations behind it. `explainUnpackedItem` turns both into the
 // sentence printed under each code, and `explanationForUnpackedItem` returns the same

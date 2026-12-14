@@ -1,0 +1,12 @@
+levelBeamWidth 1
+  carton  complete true  containers: long#1
+  pallet  complete false containers: none
+          left out: long#1#1 (rotation_restricted)
+levelBeamWidth 2
+  carton  complete true  containers: single#1, single#2
+  pallet  complete true  containers: tower#1
+
+  Width 1 is the greedy chain: the long carton wins its own level and then cannot go on
+  the tower. Width 2 carries both carton sets up, and the one the tower can finish wins.
+  Each level runs at most levelBeamWidth x (container types + 1) packs, so a wider beam
+  costs time in proportion to its width, never an exponential search.

@@ -11,7 +11,7 @@ import { cuboid, hullVolume, intersects, overlapAreaXY, rotateHull, vertices } f
 import { at, hashKey, int, pyCmp, pyEq, sortPy } from './json.js';
 import { Ratio, ceilDiv, fixed6, floorDiv, max, min, ratioPpm } from './num.js';
 import { issue, shape } from './outcome.js';
-import { list, pyRepr, pyStr } from './pyfmt.js';
+import { list, pyRepr, pyStr } from '../pyfmt.js';
 import { EXIT_DIRECTIONS, holds, isRotation, rotated } from './spec.js';
 import { TICKS_PER_KG, TICKS_PER_MM } from './units.js';
 

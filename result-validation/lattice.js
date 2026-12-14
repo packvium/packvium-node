@@ -11,7 +11,7 @@ import {
 } from './json.js';
 import { ceilDiv, floorDiv } from './num.js';
 import { Refusal, contract, issue } from './outcome.js';
-import { intTuple, pyRepr, pyStr, valueTuple } from './pyfmt.js';
+import { intTuple, pyRepr, pyStr, valueTuple } from '../pyfmt.js';
 import { allows, isRotation, rotated } from './spec.js';
 
 const SIDES = ['length', 'width', 'height'];

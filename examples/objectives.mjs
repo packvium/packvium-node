@@ -140,7 +140,7 @@ console.log('maximum_value       ', `packed=${JSON.stringify(kept)} left behind=
 // proven best; any other names the first key that falls short and the gap on it. The
 // bound is a cheap volume argument, so on the roomy box `default` keeps a gap on unused
 // volume that no search could close -- read it as "at most this far", never "this far".
-// `shipping_cost` and `lowest_landed_cost` state no bound. The scarce `maximum_value`
+// `shipping_cost` and `lowest_landed_cost` state one too. The scarce `maximum_value`
 // scene attains its bound, its 20 units of gravel left behind being the least any packing
 // leaves, and still reads `best_found`: `proven_optimal` is only ever said of a complete
 // result.

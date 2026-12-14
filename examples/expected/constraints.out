@@ -1,0 +1,49 @@
+a refusal that no solver can avoid
+  ladder + books       1 container(s), 4 placed, 1 refused
+      ladder#1     no_compatible_container_dimensions
+                   ladder#1: Proven: does not fit inside any offered container in any rotation
+
+allowed_rotations / keep_upright — a pole that only fits lying down
+  without              1 container(s), 1 placed, 0 refused
+  allowed_rotations    0 container(s), 0 placed, 1 refused
+      pole#1       rotation_restricted
+                   pole#1: Proven: would fit in some container with more rotations allowed, but not with the rotations this item permits
+  keep_upright         0 container(s), 0 placed, 1 refused
+      pole#1       rotation_restricted
+                   pole#1: Proven: would fit in some container with more rotations allowed, but not with the rotations this item permits
+
+minimum_support_ratio — a slab perched on part of its base
+  without              1 container(s), 2 placed, 0 refused
+  with                 2 container(s), 2 placed, 0 refused
+
+max_top_load — what may rest on a crate of eggs
+  without              1 container(s), 3 placed, 0 refused
+  with                 2 container(s), 3 placed, 0 refused
+
+max_stacked_items — five tins fit one column; three-high needs two
+  without              1 container(s), 5 placed, 0 refused
+  with                 2 container(s), 5 placed, 0 refused
+
+incompatible_tags — hazmat and food cannot share a container
+  without              1 container(s), 5 placed, 0 refused
+  with                 2 container(s), 5 placed, 0 refused
+
+group — one member cannot be placed, so none of them is
+  without              1 container(s), 2 placed, 1 refused
+      kit-3#1      no_compatible_container_dimensions
+                   kit-3#1: Proven: does not fit inside any offered container in any rotation
+  with                 0 container(s), 0 placed, 3 refused
+      kit-1#1      group_cannot_fit_together
+                   kit-1#1: Inferred: belongs to a group that could not all be placed together
+      kit-2#1      group_cannot_fit_together
+                   kit-2#1: Inferred: belongs to a group that could not all be placed together
+      kit-3#1      no_compatible_container_dimensions
+                   kit-3#1: Proven: does not fit inside any offered container in any rotation
+
+ground_contact_rule -- a plank across two blocks
+  default (free)       1 container(s), 3 placed, 0 refused
+  single               2 container(s), 3 placed, 0 refused
+
+max_stack_density -- how much weight a floor may bear per square metre
+  without              1 container(s), 3 placed, 0 refused
+  with                 2 container(s), 3 placed, 0 refused

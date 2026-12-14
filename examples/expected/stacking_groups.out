@@ -1,0 +1,9 @@
+classes named, nothing refused: 1 bay(s), 0 left out
+    bay#1  bucket at z = 0, bucket at z = 250, tray at z = 500, tray at z = 700
+
+each class carries only itself: 2 bay(s), 0 left out
+    bay#1  bucket at z = 0, bucket at z = 250
+    bay#2  tray at z = 0, tray at z = 200
+
+A refused contact is `stacking_group_incompatible` in search traces and in `validate`.
+`stackable: false` still wins: it refuses every class, named or not.

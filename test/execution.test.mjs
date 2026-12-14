@@ -169,7 +169,7 @@ test('the adapter imports no solver and no validator', async () => {
   // The dependency direction from docs/EXECUTION-PLAN.md, as the cheapest test of it.
   const { readFileSync } = await import('node:fs');
   const source = readFileSync(new URL('../execution.js', import.meta.url), 'utf8');
-  for (const forbidden of ['./fallback.js', './contact-graph.js', 'require(']) {
+  for (const forbidden of ['./fallback.js', './contact-graph.js', './result-validation/index.js', 'require(']) {
     assert.ok(!source.includes(forbidden), forbidden);
   }
 });
@@ -226,4 +226,73 @@ test('an alternative that differs reports the first axis it differs on', () => {
   assert.equal(difference.index, 3);
   assert.equal(difference.winner, 0);
   assert.equal(difference.alternative, 5);
+});
+
+// A13-04: a malformed coordinate used to be truncated into a different reference.
+test('a coordinate that is not an exact integer is refused, not truncated', () => {
+  for (const ticks of [null, '12.5', 12.7, true]) {
+    const placement = { item_type: 'a', orientation: 'LWH',
+      position: { x: { ticks }, y: { ticks: 0 }, z: { ticks: 0 } } };
+    assert.throws(() => placementReference(0, placement), ExecutionPlanError);
+  }
+});
+
+test('an exact integer coordinate, a BigInt included, is kept unchanged', () => {
+  const placement = { item_type: 'a', orientation: 'LWH',
+    position: { x: { ticks: 2n ** 60n }, y: { ticks: 7 }, z: { ticks: 0 } } };
+  assert.deepEqual(placementReference(0, placement).position_ticks, { x: 2n ** 60n, y: 7, z: 0 });
+});
+
+// Every engine refuses a malformed result with the reference's own message, the
+// refused value spelled as Python's `str()` spells it and quoted as its `repr()` quotes it.
+const missing = (path) => `placement is missing a field the reference is built from: '${path}'`;
+const refusedWith = (action, message) => assert.throws(action,
+  (error) => error instanceof ExecutionPlanError && error.message === message, message);
+
+test('each malformed placement is refused for the field the reference names', () => {
+  const ticks = (got) => `position.x.ticks must be an exact integer, got ${got}`;
+  const cases = [
+    [(p) => { p.position.x.ticks = 12.7; }, ticks("'12.7'")],
+    [(p) => { p.position.x.ticks = 1e16; }, ticks("'1e+16'")],
+    [(p) => { p.position.x.ticks = '12'; }, ticks("'12'")],
+    [(p) => { p.position.x.ticks = "it's"; }, ticks('"it\'s"')],
+    [(p) => { p.position.x.ticks = true; }, ticks("'True'")],
+    [(p) => { p.position.x.ticks = null; }, ticks("'None'")],
+    [(p) => { delete p.position.x.ticks; }, missing('position.x.ticks')],
+    [(p) => { p.position.x.ticks = undefined; }, missing('position.x.ticks')],
+    [(p) => { p.position.y = null; }, missing('position.y')],
+    [(p) => { p.position.y = [0]; }, missing('position.y')],
+    [(p) => { delete p.position.z; }, missing('position.z')],
+    [(p) => { p.position = null; }, missing('position')],
+    [(p) => { delete p.item_type; }, missing('item_type')],
+    [(p) => { delete p.orientation; }, missing('orientation')],
+    // `position` is checked before `item_type`, as the reference checks it.
+    [(p) => { delete p.item_type; p.position = 0; }, missing('position')],
+  ];
+  for (const [edit, message] of cases) {
+    const broken = placement('cube', 0);
+    edit(broken);
+    refusedWith(() => placementReference(0, broken), message);
+  }
+  refusedWith(() => placementReference(0, 'cube'), missing('placement'));
+});
+
+test('a score that is not a list is refused rather than read as empty', () => {
+  for (const score of ['12', 5, { a: 1 }, true]) {
+    refusedWith(() => buildExecutionPlan({}, result({ score })), 'score must be a list of exact integers');
+  }
+  assert.deepEqual(buildExecutionPlan({}, result({ score: null })).facts.score, []);
+});
+
+test('a score term that is not an exact integer is refused as the reference spells it', () => {
+  const term = (got) => `score must be an exact integer, got ${got}`;
+  for (const [score, got] of [
+    [[0, 1, 0, 1.5, 1], "'1.5'"], [[true, 1], "'True'"], [[false], "'False'"],
+    [[0, '1'], "'1'"], [[null], "'None'"], [[undefined], "'None'"], [[[1, 2]], "'[1, 2]'"],
+  ]) {
+    refusedWith(() => buildExecutionPlan({}, result({ score })), term(got));
+  }
+  // An alternative's score is read before it is compared with the winner's.
+  refusedWith(() => buildExecutionPlan({}, result({ alternatives: [{ score: 'x' }] })),
+    'score must be a list of exact integers');
 });

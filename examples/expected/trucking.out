@@ -1,0 +1,46 @@
+
+==============================================================================
+1. Route order: the last drop goes in first, nearest the cab
+==============================================================================
+status: feasible, 5 placed
+  stop 2  kiosk#1    x =    0 mm, z = 0 mm
+  stop 1  cafe#1     x = 1100 mm, z = 0 mm
+  stop 0  bakery#1   x = 2200 mm, z = 0 mm
+  stop 0  parcel#1   x =    0 mm, z = 1000 mm
+  stop 0  parcel#2   x =    0 mm, z = 1000 mm
+
+  The door is on the +x wall, so x grows towards it. Drop 0 sits by the door,
+  drop 2 against the cab: at every stop, what leaves is in front of what stays.
+
+==============================================================================
+2. A loading order the dock can follow
+==============================================================================
+order: loading
+  1. kiosk   to x = 0 mm, y = 0 mm
+  2. parcel  to x = 0 mm, y = 500 mm
+  3. parcel  to x = 0 mm, y = 0 mm
+  4. cafe    to x = 1100 mm, y = 0 mm
+  5. bakery  to x = 2200 mm, y = 0 mm
+
+  Every step slides in through the door without passing anything already loaded.
+  Without `loadingOrders` the plan would say its order is `unavailable` rather
+  than guess one -- see examples/execution.mjs.
+
+==============================================================================
+3. Axles: where the weight lands, and what a tighter limit refuses
+==============================================================================
+
+  rear axle limit 700 kg: feasible
+    front axle carries 325.4 kg
+    rear axle carries  464.6 kg
+
+  rear axle limit 450 kg: best_found
+    front axle carries 317.8 kg
+    rear axle carries  122.2 kg
+    left behind: bakery#1 (container_inventory_exhausted)
+      bakery#1: Inferred: requires another compatible container, but the declared inventory is exhausted
+
+  The axle limit is enforced while packing, not checked afterwards: the bakery
+  pallet is heaviest and nearest the rear axle, so at 450 kg it stays behind.
+  There is no axle-specific reason code; the refusal says the search found no
+  legal place, and `axle_reactions` on the result is where to look for why.

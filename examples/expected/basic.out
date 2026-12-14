@@ -1,0 +1,23 @@
+engine <version> using the <backend> backend
+
+status: best_found
+containers opened: 1
+
+box #1: 14 placement(s), 0.304000 of the volume used
+  plate    at (0, 0, 0) mm  orientation LWH
+  mug      at (260, 0, 0) mm  orientation LWH
+  mug      at (260, 120, 0) mm  orientation LWH
+  plate    at (0, 0, 20) mm  orientation LWH
+  mug      at (260, 240, 0) mm  orientation LWH
+  plate    at (0, 0, 40) mm  orientation LWH
+  mug      at (0, 260, 0) mm  orientation LWH
+  mug      at (120, 260, 0) mm  orientation LWH
+  plate    at (0, 0, 60) mm  orientation LWH
+  plate    at (0, 0, 80) mm  orientation LWH
+  plate    at (0, 0, 100) mm  orientation LWH
+  mug      at (260, 0, 100) mm  orientation LWH
+  plate    at (0, 0, 120) mm  orientation LWH
+  plate    at (0, 0, 140) mm  orientation LWH
+
+not packed:
+  ladder#1   no_compatible_container_dimensions

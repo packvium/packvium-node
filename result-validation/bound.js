@@ -16,7 +16,7 @@ import {
 import { ceilDiv, floorDiv, max, min, pyMod, ratioPpm } from './num.js';
 import { dimensionalWeight } from './objective.js';
 import { issue } from './outcome.js';
-import { intList, pyRepr } from './pyfmt.js';
+import { intList, pyRepr } from '../pyfmt.js';
 import { SCORE_SCALE } from './stacking.js';
 import { TICKS_PER_GRAM } from './units.js';
 

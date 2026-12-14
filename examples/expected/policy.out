@@ -1,0 +1,14 @@
+the same order, three ways to ship it
+  no policy                carton#1 [cleaner, ice-cream, ice-cream]
+  from PDX2                carton#1 [cleaner]  carton#2 [ice-cream, ice-cream]
+  from SEA1                carton#1 [cleaner]  cooler#1 [ice-cream, ice-cream]
+
+no facility declared
+  shipment {}              carton#1 [cleaner]  carton#2 [ice-cream, ice-cream]
+
+SEA1 with no cooler in stock
+  from SEA1, cartons only  carton#1 [cleaner]
+      ice-cream#1 policy_rule (proven)
+                  sea1-cold-chain@1: requires a container tagged 'insulated', which none of the containers offered carries
+      ice-cream#2 policy_rule (proven)
+                  sea1-cold-chain@1: requires a container tagged 'insulated', which none of the containers offered carries
