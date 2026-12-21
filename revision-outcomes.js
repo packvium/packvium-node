@@ -16,8 +16,7 @@
  */
 
 import { OutcomeEvent, OutcomeEventType } from './outcomes.js';
-import { FORMAT, PlanRevisionError, documentDigest } from './revisions.js';
-import { own } from './intelligence-support.js';
+import { admittedEvents, documentDigest } from './revisions.js';
 
 // A lock is an operator deciding where an item goes instead of the plan -- an override, which
 // is why holdout reports it against the baseline and never credits the treatment with it.
@@ -30,23 +29,19 @@ const OUTCOMES = new Map([
   })]],
 ]);
 
-const isMapping = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
-
 /**
- * The ledger events one revision's exceptions become; the root records none. A document that
- * is not a revision is a `PlanRevisionError`. O(size of the revision) for its digest.
+ * The ledger events one revision's exceptions become; the root records none. A document the
+ * revision reader refuses is refused here with its `PlanRevisionError` before any event is
+ * derived, and each id spells the admitted integer sequence. O(size of the revision)
+ * for its digest.
  */
 export function revisionOutcomeEvents(revision, decisionId, recordedAt) {
-  if (!isMapping(revision) || !own(revision, 'format') || revision.format !== FORMAT) {
-    throw new PlanRevisionError('invalid_revision', `not a ${FORMAT} document`);
-  }
+  const admitted = admittedEvents(revision);
   const digest = documentDigest(revision);
-  return Object.freeze(revision.events.map((event) => {
-    const outcome = OUTCOMES.get(event.type);
-    if (outcome === undefined) throw new PlanRevisionError('invalid_event', 'a revision event has no outcome type');
-    const [eventType, payload] = outcome;
+  return Object.freeze(admitted.map(([sequence, event]) => {
+    const [eventType, payload] = OUTCOMES.get(event.type);
     return new OutcomeEvent({
-      eventId: `${decisionId}@${digest}#${event.sequence}`,
+      eventId: `${decisionId}@${digest}#${sequence}`,
       decisionId,
       eventType,
       payload: payload(event),

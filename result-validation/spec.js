@@ -5,7 +5,7 @@
 
 import { BOX_ROTATIONS, ROTATIONS, UPRIGHT_ROTATIONS, cuboid } from './geometry.js';
 import {
-  PyDict, at, compareCodePoints, flag, getNull, getOr, hashKey, int, isDict, list, optInt, pyEq, pyInt, text, truthy,
+  PyDict, at, compareCodePoints, flag, field, getNull, getOr, hashKey, int, isDict, list, optInt, pyEq, pyInt, text, truthy,
 } from './json.js';
 import { ratioPpm } from './num.js';
 import { contract, shape } from './outcome.js';
@@ -96,18 +96,18 @@ function parseItem(raw, unit, index) {
     allowedRotations: rotations,
     id: text(at(raw, 'id'), 'an item id'),
     dimensions: dimensions(at(raw, 'dimensions'), unit),
-    weight: weightTicks(getOr(raw, 'weight', 0)),
-    quantity: getOr(raw, 'quantity', 1),
+    weight: weightTicks(field(raw, 'weight', 0)),
+    quantity: field(raw, 'quantity', 1),
     stackable,
     mustBeOnFloor,
     maxTopLoad: optional(raw, 'max_top_load', weightTicks),
-    minimumSupportRatio: ratioOf(getOr(raw, 'minimum_support_ratio', 0)),
-    tags: tagSet(getOr(raw, 'tags', []), 'tags'),
-    eligibleContainerTags: tagSet(getOr(raw, 'eligible_container_tags', []), 'eligible_container_tags'),
+    minimumSupportRatio: ratioOf(field(raw, 'minimum_support_ratio', 0)),
+    tags: tagSet(field(raw, 'tags', []), 'tags'),
+    eligibleContainerTags: tagSet(field(raw, 'eligible_container_tags', []), 'eligible_container_tags'),
     maxStackedItems: optInt(getNull(raw, 'max_stacked_items'), 'max_stacked_items'),
     groundContactRule: getNull(raw, 'ground_contact_rule'),
     nestingHeight: optional(raw, 'nesting_height', (value) => toTicks(value, unit, LENGTH)),
-    incompatibleTags: tagSet(getOr(raw, 'incompatible_tags', []), 'incompatible_tags'),
+    incompatibleTags: tagSet(field(raw, 'incompatible_tags', []), 'incompatible_tags'),
     stopIndex: optInt(getNull(raw, 'stop_index'), 'stop_index'),
     value: getNull(raw, 'value'),
     shapeType: getOr(raw, 'shape_type', 'rigid_cuboid'),
@@ -131,15 +131,15 @@ export function parseItems(request, unit) {
 }
 
 function accessDirections(raw) {
-  const declared = list(getOr(raw, 'access_directions', []), 'access_directions');
+  const declared = list(field(raw, 'access_directions', []), 'access_directions');
   declared.forEach(hashKey);
   return EXIT_DIRECTIONS.filter((direction) => declared.some((value) => value === direction));
 }
 
 function obstacles(raw, unit) {
   const boxes = [];
-  for (const obstacle of list(getOr(raw, 'obstacles', []), 'obstacles')) {
-    const additional = list(getOr(obstacle, 'additional_boxes', []), 'additional_boxes');
+  for (const obstacle of list(field(raw, 'obstacles', []), 'obstacles')) {
+    const additional = list(field(obstacle, 'additional_boxes', []), 'additional_boxes');
     for (const component of [obstacle, ...additional]) {
       const origin = getOr(component, 'origin', {});
       const [length, width, height] = dimensions(at(component, 'dimensions'), unit);
@@ -152,7 +152,7 @@ function obstacles(raw, unit) {
 
 /** `{str(tag): int(limit)}`, then sorted by tag as the reference iterates it. */
 function tagLimits(raw) {
-  const declared = getOr(raw, 'tag_limits', {});
+  const declared = field(raw, 'tag_limits', {});
   if (!isDict(declared)) throw shape('tag_limits must be an object');
   return Object.keys(declared)
     .map((tag) => [tag, pyInt(declared[tag], 'tag_limits')])
@@ -227,15 +227,15 @@ function parseContainer(raw, unit) {
     inner,
     accessDirections: accessDirections(raw),
     outer: optional(raw, 'outer_dimensions', (value) => dimensions(value, unit)),
-    costMinor: int(getOr(raw, 'cost_minor', 0), 'cost_minor'),
+    costMinor: int(field(raw, 'cost_minor', 0), 'cost_minor'),
     maxPayload: optional(raw, 'max_payload', weightTicks),
     maxItems: optInt(getNull(raw, 'max_items'), 'max_items'),
     quantity: optInt(getNull(raw, 'quantity'), 'quantity'),
     obstacles: obstacles(raw, unit),
-    tags: tagSet(getOr(raw, 'tags', []), 'tags'),
+    tags: tagSet(field(raw, 'tags', []), 'tags'),
     tagLimits: tagLimits(raw),
-    voidFillReserveRatio: ratioOf(getOr(raw, 'void_fill_reserve_ratio', 0)),
-    tareWeight: weightTicks(getOr(raw, 'tare_weight', 0)),
+    voidFillReserveRatio: ratioOf(field(raw, 'void_fill_reserve_ratio', 0)),
+    tareWeight: weightTicks(field(raw, 'tare_weight', 0)),
     axles: optional(raw, 'axles', (value) => axles(value, unit)),
     maxStackDensity: optional(raw, 'max_stack_density', weightTicks),
     rateTable: getNull(raw, 'rate_table'),

@@ -4,7 +4,7 @@
  */
 
 import {
-  at, getNull, getOr, isDict, pyCmp, pyIntInstance, strictInt, truthy,
+  at, field, getNull, getOr, isDict, pyCmp, pyIntInstance, strictInt, truthy,
 } from './json.js';
 import { contract, issue, shape } from './outcome.js';
 import { boolRepr, pyRepr, pyStr, strRepr } from '../pyfmt.js';
@@ -43,7 +43,7 @@ export function checkEffortBudget(request, result, issues) {
   const algorithm = at(result, 'algorithm');
   const effortLimited = getNull(algorithm, 'effort_limit_reached');
   if (typeof effortLimited !== 'boolean') throw contract('algorithm.effort_limit_reached must be a boolean');
-  const budget = getNull(getOr(request, 'configuration', {}), 'effort_budget');
+  const budget = getNull(field(request, 'configuration', {}), 'effort_budget');
   if (budget === null) {
     if (effortLimited) {
       issues.push(issue('effort_budget_mismatch', 'effort_limit_reached is true but the request has no effort_budget'));

@@ -145,7 +145,7 @@ export function stockCutBoxes(request, approvedArtifact, revision) {
   for (const entry of fixed) {
     if (!isMapping(entry) || !machines.has(get(entry, 'container_type'))) continue;
     const machineId = entry.container_type;
-    const instance = jsonInteger(hasOwn(entry, 'container_instance') ? entry.container_instance : 1);
+    const instance = jsonInteger(entry.container_instance ?? 1);
     const stockId = `${machineId}@${revision}#${instance === null ? 'None' : instance}`;
     if (!named.has(stockId)) {
       cuts ??= cutBoxes(approvedArtifact);
@@ -333,6 +333,20 @@ function revisionDocument(number, parent, approved, events, request) {
     events,
     request,
   };
+}
+
+/**
+ * A revision's events with their admitted sequences, after the reader's own checks:
+ * `invalid_revision` when the document is not a revision, then `invalid_event` for the first
+ * event whose shape no revision may carry. O(e) for e events.
+ *
+ * @internal the guard `revision-outcomes.js` shares with this module, not a contract of its own
+ */
+export function admittedEvents(document) {
+  requireRevision(document);
+  const hulls = hullTypes(document.request);
+  for (const event of document.events) requireShape(event, hulls);
+  return document.events.map((event) => [sequenceOf(event), event]);
 }
 
 function requireRevision(document) {
@@ -533,9 +547,11 @@ function applyPlacement(request, event, session) {
  * container and position (1.10), with the default instance spelled out.
  */
 function identity(placement) {
-  const entry = { container_instance: 1, ...clone(placement) };
+  const entry = clone(placement);
   delete entry.placement_id;
-  return entry;
+  // A null instance or position is the default, so it is left out like an absent one.
+  for (const key of ['container_instance', 'position']) if (entry[key] === null) delete entry[key];
+  return { container_instance: 1, ...entry };
 }
 
 const APPLY = {

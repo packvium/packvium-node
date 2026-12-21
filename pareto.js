@@ -37,7 +37,13 @@ const isNaNMetric = (value) => typeof value === 'number' && Number.isNaN(value);
 
 /** Refuse a `NaN` among one side's metrics, naming the side. O(axes). */
 function refuseNaN(metrics, where) {
-  for (const [axis, value] of Object.entries(metrics)) {
+  // Axes in code-point order, so the axis named is the same however the object was built and
+  // in every engine; a metric that is not a number is refused with the same class.
+  for (const axis of sortedText(Object.keys(metrics))) {
+    const value = metrics[axis];
+    if (typeof value !== 'number' && typeof value !== 'bigint') {
+      throw new NonFiniteMetricError(`${where}: metric ${pythonRepr(axis)} is not a number`);
+    }
     if (isNaNMetric(value)) {
       throw new NonFiniteMetricError(`${where}: metric ${pythonRepr(axis)} is NaN and cannot be compared`);
     }

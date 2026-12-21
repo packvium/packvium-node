@@ -154,6 +154,11 @@ const MAX_VOLUME_TICKS3 = 10n ** 30n;
  * 64-bit integer, which is how Rust and PHP add a container's payload (R19-01).
  */
 const MAX_WEIGHT_TICKS = 2n ** 63n - 1n;
+/**
+ * Every engine solves one instance per unit and lists each unpacked one, so the request's units
+ * in all are capped where every engine can still answer (owner decision, 2026-12-16).
+ */
+const MAX_ITEM_UNITS = 1_000_000n;
 /** K3: the most points a convex hull item may list; the shape build is O(v^4), so the cap is checked at admission. */
 const MAXIMUM_HULL_VERTICES = 32;
 const hasOwn = (value, key) => Object.prototype.hasOwnProperty.call(value, key);
@@ -303,7 +308,9 @@ const knownUnit = (unit, kind) => typeof unit === 'string' && hasOwn(kind.units,
 const CONFIGURATION_INTEGERS = [['time_limit_ms', 1], ['alternatives', 1], ['max_containers', 1],
   ['exact_item_limit', 1], ['multi_start_orders', 1], ['max_candidates_per_item', 1],
   ['max_candidate_points', 16], ['container_plan_beam_width', 1], ['container_plan_node_limit', 1],
-  ['dimensional_weight_divisor', 1]];
+  ['dimensional_weight_divisor', 1],
+  // D-5: a seed is any exact integer, so its floor is the range's own.
+  ['seed', -Number.MAX_SAFE_INTEGER]];
 const EFFORT_LIMITS = ['max_candidates_evaluated', 'max_placement_attempts', 'max_search_nodes', 'max_restarts'];
 /** Every key the request schema's `configuration` declares; it sets `additionalProperties: false`. */
 const CONFIGURATION_FIELDS = ['alternatives', 'clearance', 'container_plan_beam_width',
@@ -313,6 +320,7 @@ const CONFIGURATION_FIELDS = ['alternatives', 'clearance', 'container_plan_beam_
   'require_placement_coordinates', 'seed', 'solver_profile', 'solvers', 'time_limit_ms'];
 const SIDES = ['length', 'width', 'height'];
 /** The item fields the request schema types `boolean`, in schema order. */
+const ITEM_TAG_LISTS = ['tags', 'incompatible_tags', 'eligible_container_tags'];
 const ITEM_BOOLEANS = ['keep_upright', 'stackable', 'must_be_on_floor'];
 const AXES = ['x', 'y', 'z'];
 const atLeast = (minimum) => (value, field) => requireInteger(value, field, minimum);
@@ -341,6 +349,73 @@ export function checkRequest(data, measures) {
   requireUniqueIds(containers, 'containers');
   requireTotalWeight(items, containers, measures.weight);
   requireTotalMoney(items, containers, lengthTicks);
+  requireTotalItemUnits(items);
+  requireTotalBilledWeight(request.configuration, items, containers, measures, lengthTicks);
+}
+
+/** The objectives whose score bills a container at its dimensional weight. */
+const BILLING_OBJECTIVES = ['shipping_cost', 'lowest_landed_cost'];
+
+/**
+ * The most weight a billing score can sum, against `MAX_WEIGHT_TICKS`. A container bills at
+ * most its billable box's dimensional weight plus its tare, or its tare plus what it carries,
+ * so every item's weight is added once. The billable box is, per axis, the larger of the
+ * declared outer size and the inner size, a pallet's footprint widened by twice its overhang
+ * limit. At most `itemCount` containers open, and at most `max_containers` when the request
+ * sets one, the dearest types first, up to their quantity. O(c log c) for c
+ * containers, O(1) extra space for the cap.
+ */
+function requireTotalBilledWeight(configuration, items, containers, measures, lengthTicks) {
+  const divisor = configuration?.dimensional_weight_divisor;
+  if (divisor == null || !BILLING_OBJECTIVES.includes(configuration.objective)) return;
+  const perLength = BigInt(measures.length.units[configuration.dimensional_weight_length_unit ?? 'in']);
+  const perWeight = BigInt(measures.weight.units[configuration.dimensional_weight_weight_unit ?? 'lb']);
+  const denominator = perLength ** 3n * BigInt(divisor);
+  const ticks = (holder, name) => (holder[name] == null ? 0n : BigInt(measures.weight.parse(holder[name], 'g')));
+  const sides = (dimensions) => SIDES.map((side) => BigInt(lengthTicks(dimensions[side])));
+  let itemCount = 0n, total = 0n;
+  for (const item of items) {
+    const quantity = BigInt(item.quantity ?? 1);
+    itemCount += quantity;
+    total += ticks(item, 'weight') * quantity;
+  }
+  const stock = containers.map((container) => {
+    const limit = container.pallet_overhang_limit;
+    const overhang = limit == null ? [0n, 0n] : [BigInt(lengthTicks(limit.length)), BigInt(lengthTicks(limit.width))];
+    const inner = sides(container.inner_dimensions);
+    const frame = [inner[0] + 2n * overhang[0], inner[1] + 2n * overhang[1], inner[2]];
+    const outer = container.outer_dimensions == null ? null : sides(container.outer_dimensions);
+    const box = outer == null ? frame : frame.map((side, axis) => (outer[axis] > side ? outer[axis] : side));
+    const billed = (box[0] * box[1] * box[2] * perWeight) / denominator + ticks(container, 'tare_weight');
+    return { quantity: container.quantity == null ? null : BigInt(container.quantity), billed };
+  });
+  stock.sort((left, right) => (right.billed > left.billed ? 1 : right.billed < left.billed ? -1 : 0));
+  const cap = configuration.max_containers == null ? null : BigInt(configuration.max_containers);
+  let remaining = cap !== null && cap < itemCount ? cap : itemCount;
+  for (const entry of stock) {
+    if (remaining === 0n) break;
+    const opened = entry.quantity == null || entry.quantity > remaining ? remaining : entry.quantity;
+    total += opened * entry.billed;
+    remaining -= opened;
+  }
+  if (total > MAX_WEIGHT_TICKS) {
+    throw new InvalidRequestError('above_maximum', '/containers',
+      `must bill at most ${MAX_WEIGHT_TICKS} weight ticks in all across the containers the items can open`);
+  }
+}
+
+/**
+ * The items' quantities in all against `MAX_ITEM_UNITS`, checked before the solver makes one
+ * instance per unit. Stops at the first quantity that passes it. O(items).
+ */
+function requireTotalItemUnits(items) {
+  let total = 0n;
+  for (const item of items) {
+    total += BigInt(item.quantity ?? 1);
+    if (total > MAX_ITEM_UNITS) {
+      throw new InvalidRequestError('above_maximum', '/items', `must hold at most ${MAX_ITEM_UNITS} units in all`);
+    }
+  }
 }
 
 /**
@@ -436,6 +511,7 @@ function checkItem(raw, where, length, weight, lengthTicks) {
   optional(item, 'ground_contact_rule', where, oneOf(GROUND_CONTACT_RULES));
   optional(item, 'shape_type', where, oneOf(SHAPE_TYPES));
   optional(item, 'hull_vertices', where, hullVertexCount);
+  for (const name of ITEM_TAG_LISTS) optional(item, name, where, tagList);
   for (const name of ITEM_BOOLEANS) optional(item, name, where, requireBoolean);
   const listed = item.allowed_rotations;
   if (listed != null && !listed.some((code) => !item.keep_upright || UPRIGHT_ORIENTATIONS.includes(code))) {
@@ -477,6 +553,13 @@ function stackingGroupName(value, field) {
   if (value === '') throw new InvalidRequestError('invalid_value', field, 'must not be empty');
 }
 
+/** A list of tags, each a string; an empty tag is a tag like any other. O(length). */
+function tagList(raw, where) {
+  requireList(raw, where).forEach((tag, index) => {
+    if (typeof tag !== 'string') throw new InvalidRequestError('wrong_type', where + pointer(index), 'must be a string');
+  });
+}
+
 function stackingGroupNames(raw, where) {
   requireList(raw, where).forEach((name, index) => stackingGroupName(name, where + pointer(index)));
 }
@@ -493,6 +576,7 @@ function checkContainer(raw, where, length, weight, lengthTicks, currency) {
   optional(container, 'void_fill_reserve_ratio', where, requireRatio);
   optional(container, 'access_directions', where, accessDirections);
   optional(container, 'tag_limits', where, tagLimits);
+  optional(container, 'tags', where, tagList);
   optional(container, 'rate_table', where, (v, f) => rateTable(v, f, currency));
   const inner = SIDES.map((side) => lengthTicks(container.inner_dimensions[side]));
   optional(container, 'obstacles', where, (v, f) => obstacles(v, f, length, inner));

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import {
-  FixedPlacementError, InvalidRequestError, UnsupportedFeatureError, packFallback,
+  FixedPlacementError, InvalidRequestError, UnsupportedFeatureError, checkRequestShape, packFallback,
 } from '../fallback.js';
 import * as root from '../index.js';
 
@@ -140,6 +140,13 @@ const CASES = [
     '/items/0/accepts_stacking_groups/1', 'must be a string'],
   ['an empty accepted group', (r) => { r.items[0].accepts_stacking_groups = ['A', '']; }, 'invalid_value',
     '/items/0/accepts_stacking_groups/1', 'must not be empty'],
+  ['tags that are not a list', (r) => { r.items[0].tags = 'fragile'; }, 'wrong_type', '/items/0/tags', 'must be a list'],
+  ['a numeric incompatible tag', (r) => { r.items[0].incompatible_tags = ['fragile', 3]; }, 'wrong_type',
+    '/items/0/incompatible_tags/1', 'must be a string'],
+  ['a null eligible container tag', (r) => { r.items[0].eligible_container_tags = [null]; }, 'wrong_type',
+    '/items/0/eligible_container_tags/0', 'must be a string'],
+  ['container tags that are not a list', (r) => { r.containers[0].tags = 5; }, 'wrong_type', '/containers/0/tags',
+    'must be a list'],
 ];
 
 for (const [name, edit, reason, field, detail] of CASES) {
@@ -352,6 +359,34 @@ test('a weight past a signed 64-bit integer, or written as an unsafe number, is 
   assertRefused(at(2 ** 60), 'invalid_value', '/items/0/weight', 'must be written as a string past 9007199254740991');
   assertRefused(at({ value: -(2 ** 60), unit: 'ticks' }), 'negative_measure', '/items/0/weight', 'cannot be negative');
   assertRefused(at({ value: 2 ** 60, unit: 'stone' }), 'invalid_unit', '/items/0/weight', 'has an unknown unit "stone"');
+});
+
+test('the items hold at most a million units in all, before any solve', () => {
+  const detail = 'must hold at most 1000000 units in all';
+  assertRefused((request) => { request.items[0].quantity = 1_000_001; }, 'above_maximum', '/items', detail);
+  assertRefused((request) => {
+    request.items[0].quantity = 600_000;
+    request.items.push({ ...request.items[0], id: 'second-cube', quantity: 400_001 });
+  }, 'above_maximum', '/items', detail);
+  const atTheCeiling = base();
+  atTheCeiling.items[0].quantity = 1_000_000;
+  assert.doesNotThrow(() => checkRequestShape(atTheCeiling));
+});
+
+test('the containers the items can open bill at most 2^63 - 1 weight ticks in all', () => {
+  const billed = (side, objective = 'shipping_cost') => (request) => {
+    request.configuration = { solver_profile: 'fast', objective, dimensional_weight_divisor: 1,
+      dimensional_weight_length_unit: 'mm', dimensional_weight_weight_unit: 'lb' };
+    request.containers[0].quantity = 1;
+    request.containers[0].inner_dimensions = { length: side, width: side, height: side };
+  };
+  assertRefused(billed('2000'), 'above_maximum', '/containers',
+    'must bill at most 9223372036854775807 weight ticks in all across the containers the items can open');
+  for (const edit of [billed('1000'), billed('2000', 'default')]) {
+    const request = base();
+    edit(request);
+    assert.doesNotThrow(() => checkRequestShape(request));
+  }
 });
 
 test('every item weight times its quantity and the heaviest tare fit the ceiling (R19-01)', () => {

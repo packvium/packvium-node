@@ -40,6 +40,19 @@ export function isExactInteger(value) {
   return typeof value === 'bigint' || Number.isSafeInteger(value);
 }
 
+const MAX_EXACT = 2n ** 53n - 1n;
+
+/**
+ * A number as the admission commerce and revisions use reads it (D-6): an exact BigInt within
+ * plus or minus 2^53 - 1 is the number it is and `-0` is `0`, so identical content compares
+ * identical. A BigInt past that range has no number to be read as and is kept exactly. Any
+ * other value is returned as it is.
+ */
+export function admittedNumber(value) {
+  if (typeof value === 'bigint') return value > MAX_EXACT || value < -MAX_EXACT ? value : Number(value);
+  return value === 0 ? 0 : value;
+}
+
 /** Refuse a value that is not an exact integer, naming the Python field it stands for. */
 export function requireInteger(value, name) {
   if (!isExactInteger(value)) {

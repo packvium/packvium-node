@@ -17,17 +17,19 @@
  */
 
 import {
-  checkAccounting, checkCurrency, checkStructure, containerTagRules,
+  checkAccounting, checkCurrency, checkStructure,
 } from './accounting.js';
 import { checkOptimalityBound } from './bound.js';
 import { checkAchievedExtent, checkContainer, checkMadeToMeasure } from './container.js';
 import { checkAlgorithmMetrics, checkEffortBudget, checkResultFacts } from './facts.js';
 import {
-  PyDict, at, flag, getNull, getOr, has, list, optInt,
+  PyDict, at, flag, field, getNull, getOr, has, list, optInt,
 } from './json.js';
 import { materialize } from './lattice.js';
 import { checkPlacementIds } from './placement-ids.js';
+import { checkPolicyRules, containerTagRules, resolvePolicyRules } from './policy-rules.js';
 import { Refusal, contract, issue, shape } from './outcome.js';
+import { parseExact, stringifyExact } from '../exact-json.js';
 import { pyStr, strRepr } from '../pyfmt.js';
 import { checkFixedPlacements, checkGroups, checkObjective, checkSolverSelection } from './objective.js';
 import { parseContainers, parseItems } from './spec.js';
@@ -36,9 +38,26 @@ import { LENGTH, lengthUnit, ratioOf, toTicks } from './units.js';
 const REQUIRED_KEYS = ['status', 'feasibility', 'termination', 'optimality', 'complete', 'algorithm', 'summary',
   'containers', 'unpacked_items', 'score'];
 
-/** A value as the reference would read it from `JSON.stringify` text, which is what the addon is handed. */
+/**
+ * A value as the reference would read it from JSON text, which is what the addon is handed.
+ * Plain `JSON` reads and writes a document that holds no `BigInt`, as it always has. A `BigInt`
+ * (a weight tick or a `shipping_cost` score position past 2^53 - 1, R19-01) makes `JSON.stringify`
+ * throw, and such a document goes through the package's exact JSON instead, so it comes back as
+ * the same `BigInt` and no integer past 2^53 - 1 is rounded, converted to a string or turned
+ * into a `Number`. Time and space are O(text) either way (the text, then the copy it parses to)
+ * and the exact path costs about four times the plain one, which is small against the validation
+ * itself, O(p^2) in the placements. The caller's objects are only read.
+ */
 function documentOf(value, what) {
-  const encoded = JSON.stringify(value);
+  let encoded;
+  try {
+    encoded = JSON.stringify(value);
+  } catch (error) {
+    if (!(error instanceof TypeError)) throw error;
+    return parseExact(stringifyExact(value));
+  }
+  // `undefined` is what `JSON.stringify` answers for a value with no JSON form: undefined, a
+  // function, a symbol, or a `toJSON` that returns one of them.
   if (encoded === undefined) throw shape(`${what} is not JSON`);
   return JSON.parse(encoded);
 }
@@ -68,6 +87,7 @@ function checkContainers(validated, reported, context, globalSupport, issues) {
     const spec = checkMadeToMeasure(packed, compact, declared, context.items, context.clearance, issues);
     if (spec.madeToMeasure !== null) fabricated.set(at(packed, 'id'), spec);
     checkContainer(packed, spec, context.items, context.clearance, globalSupport, issues);
+    checkPolicyRules(packed, spec, context.items, context.policyRules, issues);
     checkAchievedExtent(packed, spec, context.clearance, issues);
   });
   return fabricated;
@@ -97,10 +117,10 @@ function judge(request, result) {
     if (!has(result, key)) throw contract(`result is missing ${strRepr(key)}`);
   }
   const unit = lengthUnit(request);
-  const configuration = getOr(request, 'configuration', {});
+  const configuration = field(request, 'configuration', {});
   const coordinatesRequired = flag(configuration, 'require_placement_coordinates', true, 'configuration');
-  const clearance = toTicks(getOr(configuration, 'clearance', 0), unit, LENGTH);
-  const globalSupport = ratioOf(getOr(configuration, 'minimum_support_ratio', 0));
+  const clearance = toTicks(field(configuration, 'clearance', 0), unit, LENGTH);
+  const globalSupport = ratioOf(field(configuration, 'minimum_support_ratio', 0));
   const items = parseItems(request, unit);
   const containers = parseContainers(request, unit);
 
@@ -111,7 +131,10 @@ function judge(request, result) {
   checkAlgorithmMetrics(validated, issues);
   checkEffortBudget(request, validated, issues);
   checkResultFacts(validated, issues);
-  const context = { items, containers, clearance, rules: containerTagRules(request) };
+  const policyRules = resolvePolicyRules(request);
+  const context = {
+    items, containers, clearance, policyRules, containerTagRules: containerTagRules(policyRules),
+  };
   checkAccounting(validated, context, issues);
   checkInfeasibleProof(validated, issues);
   const fabricated = checkContainers(validated, result, context, globalSupport, issues);

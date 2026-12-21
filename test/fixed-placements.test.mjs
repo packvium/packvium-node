@@ -74,7 +74,9 @@ test('only fixed placements carry the flag, and the key is absent otherwise', ()
 });
 
 test('a request without fixed placements answers byte for byte as before', () => {
-  const data = request();
+  // Two searches on the default clock may cut a start short at different points; an effort
+  // budget stops both at the same one, with a minute of clock as a fuse.
+  const data = request({ configuration: { time_limit_ms: 60000, effort_budget: { max_candidates_evaluated: 100000 } } });
   delete data.fixed_placements;
   const empty = { ...data, fixed_placements: [] };
   const withoutDuration = (result) => JSON.stringify(result, (key, value) => (key === 'duration_ms' ? 0 : value));
@@ -230,10 +232,8 @@ const SHAPES = [
   ['a text instance', [{ ...entry(), container_instance: '1' }], 'fixed_placements[0].container_instance counts from 1', '/fixed_placements/0/container_instance'],
   ['a boolean instance', [{ ...entry(), container_instance: true }], 'fixed_placements[0].container_instance counts from 1', '/fixed_placements/0/container_instance'],
   ['a fractional instance', [{ ...entry(), container_instance: 1.5 }], 'fixed_placements[0].container_instance counts from 1', '/fixed_placements/0/container_instance'],
-  ['a null instance', [{ ...entry(), container_instance: null }], 'fixed_placements[0].container_instance counts from 1', '/fixed_placements/0/container_instance'],
   ['an instance beyond 2^53 - 1', [{ ...entry(), container_instance: 2 ** 53 }], 'fixed_placements[0].container_instance counts from 1', '/fixed_placements/0/container_instance'],
   ['a position list', [{ ...entry(), position: ['100', '0', '0'] }], 'fixed_placements[0].position is a point object', '/fixed_placements/0/position'],
-  ['a null position', [{ ...entry(), position: null }], 'fixed_placements[0].position is a point object', '/fixed_placements/0/position'],
   ['an extra axis', [{ ...entry(), position: { x: '100', w: '5' } }], 'fixed_placements[0].position cannot carry ["w"]', '/fixed_placements/0/position'],
   ['a boolean axis', [{ ...entry(), position: { x: true } }], 'fixed_placements[0].position.x is a measure', '/fixed_placements/0/position/x'],
   ['a null axis', [{ ...entry(), position: { y: null } }], 'fixed_placements[0].position.y is a measure', '/fixed_placements/0/position/y'],
@@ -265,10 +265,13 @@ test('a null or empty fixed_placements is no fixed placements', () => {
   }
 });
 
-test('an absent instance and position are the first container and the origin', () => {
-  const data = request({ items: [cube(3)], containers: [box(2)] });
-  data.fixed_placements = [{ item_type: 'cube', container_type: 'box', orientation: 'LWH' }];
-  assert.deepEqual(fixedRows(packFallback(data)), [['box#1', 'cube#1', '0', '0', '0']]);
+test('an absent or null instance and position are the first container and the origin', () => {
+  // F-11: null in an optional field is its default (docs/ERRORS.md).
+  for (const stated of [{}, { container_instance: null }, { position: null }, { container_instance: null, position: null }]) {
+    const data = request({ items: [cube(3)], containers: [box(2)] });
+    data.fixed_placements = [{ item_type: 'cube', container_type: 'box', orientation: 'LWH', ...stated }];
+    assert.deepEqual(fixedRows(packFallback(data)), [['box#1', 'cube#1', '0', '0', '0']], JSON.stringify(stated));
+  }
 });
 
 // Every other rule of the ordinary validator, with the text Python reports for it.

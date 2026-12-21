@@ -14,6 +14,8 @@ import {
   generateReport,
 } from '@packvium/engine/pareto.js';
 
+import { oneBoxScore } from './one-box-score.mjs';
+
 // Cost is cheaper-is-better, utilisation higher-is-better. Both directions are mandatory.
 const DIRECTIONS = { cost: false, utilisation: true };
 
@@ -66,6 +68,23 @@ test('a NaN on either side is refused rather than counted equal', () => {
     { name: 'NonFiniteMetricError', message: "left candidate: metric 'cost' is NaN and cannot be compared" });
   assert.throws(() => dominates({ cost: 1 }, { cost: NaN }, { cost: false }),
     { message: "right candidate: metric 'cost' is NaN and cannot be compared" });
+});
+
+test('a metric that is not a number is refused by name, as in every engine', () => {
+  for (const value of ['10', null, true, undefined, {}]) {
+    assert.throws(() => dominates({ cost: value }, { cost: 1 }, { cost: false }),
+      { name: 'NonFiniteMetricError', message: "left candidate: metric 'cost' is not a number" });
+  }
+  assert.throws(() => new CandidateResult({ profile: 'p', engine: 'a', metrics: { cost: '1' } }),
+    { name: 'NonFiniteMetricError', message: "a on profile p: metric 'cost' is not a number" });
+});
+
+test('the refusal names the first bad axis in code-point order, however the object was built', () => {
+  const bad = { b: NaN, '\u{1F600}': NaN, '\uFF5E': NaN, 10: NaN };
+  const good = { b: 1, '\u{1F600}': 1, '\uFF5E': 1, 10: 1 };
+  assert.throws(() => dominates(bad, good, { b: true }), { message: "left candidate: metric '10' is NaN and cannot be compared" });
+  delete bad[10]; delete bad.b;
+  assert.throws(() => dominates(bad, good, { '\uFF5E': true }), { message: /metric '\uFF5E' is NaN/u });
 });
 
 test('infinities compare as the ends of the number line', () => {
@@ -173,9 +192,9 @@ test('a report and its candidate are frozen', () => {
 });
 
 test('a candidate the fast paths cannot read takes the public comparison', () => {
-  // A boolean metric is not a number, so the report compares pair by pair, as the reference does.
+  // A BigInt metric is exact but not a plain number, so the report compares pair by pair.
   const [report] = generateReport([
-    new CandidateResult({ profile: 'p', engine: 'a', metrics: { cost: true } }),
+    new CandidateResult({ profile: 'p', engine: 'a', metrics: { cost: 1n } }),
     new CandidateResult({ profile: 'p', engine: 'b', metrics: { cost: 0 } }),
   ], { cost: false });
   assert.deepEqual(report.paretoOptimal, ['b']);
@@ -198,7 +217,8 @@ function generator(seed) {
 
 test('prepared frontiers match independent pairwise comparison', () => {
   const next = generator(914);
-  const values = [-Infinity, -1e100, -1, -0, 0, 1, 1e100, Infinity];
+  // The exact range's own edges: an integral metric past them is refused (D-6).
+  const values = [-Infinity, -Number.MAX_SAFE_INTEGER, -1, -0, 0, 1, Number.MAX_SAFE_INTEGER, Infinity];
   for (const dimension of [1, 2, 3, 5]) {
     for (let scene = 0; scene < 30; scene += 1) {
       const directions = {};
@@ -219,3 +239,53 @@ test('prepared frontiers match independent pairwise comparison', () => {
     }
   }
 });
+
+//, the owner's decision of 2026-12-19: every finite metric is admitted and compared by exact
+// value. This replaces 's "a number integral past the exact range is refused by value" test, which
+// pinned the refusal of 2 ** 53, 1e300 and 3628738960000000000 as a Number.
+test('every finite metric is admitted as given, a Number or a BigInt past the range included', () => {
+  const score = oneBoxScore()[1];
+  assert.equal(score, 3628738960000000000n);
+  for (const value of [2n ** 53n, -(2n ** 53n), 2n ** 53n + 1n, -(2n ** 53n) - 1n, score, score + 1n, 2n ** 63n - 1n,
+    2 ** 53, -(2 ** 53), 1e300, Number(score), Number.MAX_SAFE_INTEGER, 0.5, Infinity, -Infinity]) {
+    assert.equal(new CandidateResult({ profile: 'fast', engine: 'test', metrics: { cost: value } }).metrics.cost, value);
+  }
+});
+
+test('values are ordered by exact value across Number and BigInt', () => {
+  const lowerIsBetter = { cost: false };
+  const pairs = [[2n ** 53n - 1n, 2n ** 53n], [2n ** 53n, 2n ** 53n + 1n], [-(2n ** 53n) - 1n, -(2n ** 53n)],
+    [3628738960000000000n, 3628738960000000001n], [2n ** 53n - 1n, 3628738960000000000n],
+    [Number.MAX_SAFE_INTEGER, 2n ** 53n], [-(2n ** 53n), -Number.MAX_SAFE_INTEGER],
+    // A Number against a BigInt: the float is exact, so the order is the mathematical one.
+    [2 ** 53, 2n ** 53n + 1n], [-(2n ** 53n) - 1n, -(2 ** 53)], [Number(3628738960000000000n), 3628738960000000001n],
+    [3628738959999999999n, Number(3628738960000000000n) + 1024], [2 ** 53, 2 ** 54], [0.5, 1n], [2.5, 2n ** 53n + 1n],
+    [2n ** 53n + 1n, Infinity], [-Infinity, -(2n ** 53n) - 1n]];
+  for (const [smaller, larger] of pairs) {
+    assert.equal(dominates({ cost: smaller }, { cost: larger }, lowerIsBetter), true, `${smaller} < ${larger}`);
+    assert.equal(dominates({ cost: larger }, { cost: smaller }, lowerIsBetter), false);
+    assert.equal(dominates({ cost: larger }, { cost: larger }, lowerIsBetter), false);
+  }
+});
+
+test('a Number equal to a BigInt ties it', () => {
+  for (const [integer, number] of [[2n ** 60n, 2 ** 60], [3628738960000000000n, 3628738960000000000], [5n, 5],
+    [-(2n ** 53n), -(2 ** 53)]]) {
+    assert.equal(dominates({ cost: integer }, { cost: number }, { cost: false }), false);
+    assert.equal(dominates({ cost: number }, { cost: integer }, { cost: false }), false);
+  }
+});
+
+test('a report ranks by the exact BigInt', () => {
+  const [report] = generateReport([
+    new CandidateResult({ profile: 'p', engine: 'a', metrics: { cost: 3628738960000000001n } }),
+    new CandidateResult({ profile: 'p', engine: 'b', metrics: { cost: 3628738960000000000n } }),
+  ], { cost: false });
+  assert.deepEqual([report.paretoOptimal, report.dominated, report.winner], [['b'], ['a'], 'b']);
+});
+
+test('a non-number beside a BigInt past the range names the first axis in code-point order', () => {
+  assert.throws(() => new CandidateResult({ profile: 'p', engine: 'e', metrics: { b: 3628738960000000000n, a: 'bad' } }),
+    { name: 'NonFiniteMetricError', message: "e on profile p: metric 'a' is not a number" });
+});
+
