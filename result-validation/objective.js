@@ -5,7 +5,7 @@
 
 import { billedSize } from './container.js';
 import {
-  PyDict, at, compareCodePoints, getNull, getOr, has, hashKey, int, list, pyCmp, pyEq, pyInt, sortPy, text, truthy,
+  PyDict, at, compareCodePoints, field, getNull, getOr, has, hashKey, int, list, pyCmp, pyEq, pyInt, sortPy, text, truthy,
 } from './json.js';
 import { ceilDiv, floorDiv, max } from './num.js';
 import { contract, issue, shape } from './outcome.js';
@@ -35,8 +35,8 @@ function landedCharge(spec, billed) {
   const grams = ceilDiv(billed, TICKS_PER_GRAM);
   for (let index = 0; index < Math.min(brackets.length, prices.length); index += 1) {
     if (grams <= brackets[index]) {
-      const base = max(prices[index], pyInt(getOr(table, 'minimum_charge_minor', 0), 'minimum_charge_minor'));
-      const permille = pyInt(getOr(table, 'fuel_surcharge_permille', 0), 'fuel_surcharge_permille');
+      const base = max(prices[index], pyInt(field(table, 'minimum_charge_minor', 0), 'minimum_charge_minor'));
+      const permille = pyInt(field(table, 'fuel_surcharge_permille', 0), 'fuel_surcharge_permille');
       return base + ceilDiv(base * permille, 1000n);
     }
   }
@@ -137,10 +137,10 @@ function objective(result, inputs, name, billing) {
 
 /** Checks the reported score against the recomputed one, and returns the reported score. */
 export function checkObjective(request, result, inputs, issues) {
-  const configuration = getOr(request, 'configuration', {});
-  const selected = getOr(configuration, 'objective', 'default');
+  const configuration = field(request, 'configuration', {});
+  const selected = field(configuration, 'objective', 'default');
   const reportedName = getNull(result, 'objective');
-  if ((has(configuration, 'objective') || reportedName !== null) && !pyEq(reportedName, selected)) {
+  if ((getNull(configuration, 'objective') !== null || reportedName !== null) && !pyEq(reportedName, selected)) {
     issues.push(issue('objective_mismatch', `reported ${pyRepr(reportedName)}, requested ${pyRepr(selected)}`));
   }
   const reported = list(at(result, 'score'), 'score').map((component) => pyInt(component, 'score'));
@@ -157,7 +157,7 @@ export function checkObjective(request, result, inputs, issues) {
 }
 
 export function checkSolverSelection(request, result, issues) {
-  const selected = getOr(getOr(request, 'configuration', {}), 'solvers', []);
+  const selected = getOr(field(request, 'configuration', {}), 'solvers', []);
   if (!truthy(selected)) return;
   const solvers = list(selected, 'configuration.solvers');
   const reported = getNull(at(result, 'algorithm'), 'solver');
@@ -189,7 +189,7 @@ export function checkGroups(request, result, issues) {
   const expected = new PyDict();
   for (const raw of rawItems) {
     const group = getNull(raw, 'group');
-    if (group !== null) expected.set(group, (expected.get(group) ?? 0n) + int(getOr(raw, 'quantity', 1), 'quantity'));
+    if (group !== null) expected.set(group, (expected.get(group) ?? 0n) + int(field(raw, 'quantity', 1), 'quantity'));
   }
   for (const group of sortPy(located.keys())) {
     const places = located.get(group).keys();
@@ -219,9 +219,9 @@ function sortedKeys(keys) {
 /** Every fixed placement is reported where the request put it, and nothing else claims to be. */
 export function checkFixedPlacements(request, result, unit, issues) {
   const requested = new Map();
-  for (const entry of list(getOr(request, 'fixed_placements', []), 'fixed_placements')) {
-    const containerId = `${pyStr(at(entry, 'container_type'))}#${pyStr(getOr(entry, 'container_instance', 1))}`;
-    const position = getOr(entry, 'position', {});
+  for (const entry of list(field(request, 'fixed_placements', []), 'fixed_placements')) {
+    const containerId = `${pyStr(at(entry, 'container_type'))}#${pyStr(field(entry, 'container_instance', 1))}`;
+    const position = field(entry, 'position', {});
     const key = [containerId, at(entry, 'item_type'),
       ...['x', 'y', 'z'].map((axis) => toTicks(getOr(position, axis, 0), unit, LENGTH)), at(entry, 'orientation')];
     keepFirst(requested, key);

@@ -2,9 +2,9 @@
 
 import { BOX_ROTATIONS } from './geometry.js';
 import {
-  PyDict, at, getNull, getOr, has, hashKey, isDict, list, pyCmp, pyEq, pyIntInstance, text, truthy,
+  PyDict, at, getNull, getOr, hashKey, isDict, list, pyEq, pyIntInstance, text, truthy,
 } from './json.js';
-import { issue, shape } from './outcome.js';
+import { issue } from './outcome.js';
 import { pyRepr, pyStr, strRepr } from '../pyfmt.js';
 import { girthBreach, holds, intersectsTags, rotationAxes } from './spec.js';
 
@@ -31,41 +31,6 @@ export function checkCurrency(request, result, issues) {
   if (!pyEq(reported, requested)) {
     issues.push(issue('currency_mismatch', `reported ${pyRepr(reported)}, requested ${pyRepr(requested)}`));
   }
-}
-
-/** Whether a rule's `applies_to` facts all hold for the shipment. */
-function applies(rule, shipment) {
-  const appliesTo = truthy(getNull(rule, 'applies_to')) ? getNull(rule, 'applies_to') : {};
-  if (!isDict(appliesTo)) throw shape('applies_to must be an object');
-  return Object.keys(appliesTo).every((fact) => pyEq(getNull(shipment, fact), appliesTo[fact]));
-}
-
-/**
- * Participating `require_container_tag` rules, resolved from the request alone -- a second
- * implementation of docs/POLICY-RULES.md, so a resolution bug shared with an engine cannot hide
- * behind agreement with it.
- */
-export function containerTagRules(request) {
-  const policy = getNull(request, 'policy');
-  if (!isDict(policy)) return [];
-  const declared = truthy(getNull(policy, 'rules')) ? getNull(policy, 'rules') : [];
-  if (!Array.isArray(declared) || declared.length === 0) return [];
-  const asOf = pyIntInstance(getNull(policy, 'as_of'));
-  if (asOf === null) return [];
-  const shipment = truthy(getNull(policy, 'shipment')) ? getNull(policy, 'shipment') : {};
-  const latest = new PyDict();
-  for (const rule of declared) {
-    if (!has(rule, 'require_container_tag') || !applies(rule, shipment)) continue;
-    if (pyCmp(getOr(rule, 'effective_at', 0), asOf) > 0) continue;
-    const id = getNull(rule, 'id');
-    const current = latest.get(id);
-    const newer = current === undefined || pyCmp(
-      [getOr(rule, 'effective_at', 0), getOr(rule, 'version', 0)],
-      [getOr(current, 'effective_at', 0), getOr(current, 'version', 0)],
-    ) > 0;
-    if (newer) latest.set(id, rule);
-  }
-  return latest.values();
 }
 
 export function checkAccounting(result, context, issues) {
@@ -208,7 +173,7 @@ function checkProvenReason(unpacked, reason, spec, context, itemId, issues) {
  * rule the result *names* is that rule.
  */
 function checkPolicyCitation(unpacked, spec, context, invalid) {
-  const blocking = context.rules.filter((rule) => holds(spec.tags, getNull(at(rule, 'require_container_tag'), 'item_tag'))
+  const blocking = context.containerTagRules.filter((rule) => holds(spec.tags, getNull(at(rule, 'require_container_tag'), 'item_tag'))
     && !context.containers.values().some((container) => holds(
       container.tags, getNull(at(rule, 'require_container_tag'), 'container_tag'),
     )));

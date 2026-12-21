@@ -11,7 +11,7 @@
  */
 
 import {
-  at, getNull, getOr, int, isDict, list, pyInt, strictInt, text, truthy,
+  at, field, getNull, getOr, int, isDict, list, pyInt, strictInt, text, truthy,
 } from './json.js';
 import { ceilDiv, floorDiv, max, min, pyMod, ratioPpm } from './num.js';
 import { dimensionalWeight } from './objective.js';
@@ -397,7 +397,7 @@ export function objectiveLowerBound(name, values, volumes, weights, shrinks, con
 
 /** The bound in the objective's score order, or `null` with the reason none is stated (§ 1.5). */
 function statedBound(request, status, items, containers) {
-  const name = getOr(getOr(request, 'configuration', {}), 'objective', 'default');
+  const name = field(field(request, 'configuration', {}), 'objective', 'default');
   const order = typeof name === 'string' ? BOUND_ORDERS.get(name) : undefined;
   if (order === undefined) return { bound: null, withheld: `objective ${pyRepr(name)} has no bound` };
   if (containers.values().some((spec) => spec.madeToMeasure !== null)) {
@@ -406,7 +406,7 @@ function statedBound(request, status, items, containers) {
   if (status === 'infeasible') return { bound: null, withheld: "status is 'infeasible'" };
   if (status === 'invalid_result') return { bound: null, withheld: "status is 'invalid_result'" };
   const [volumes, weights, shrinks, types] = boundInputs(items, containers);
-  const configuration = getOr(request, 'configuration', {});
+  const configuration = field(request, 'configuration', {});
   const priced = !BILLED_BOUND_OBJECTIVES.includes(name) || getNull(configuration, 'dimensional_weight_divisor') !== null;
   const billed = BILLED_BOUND_OBJECTIVES.includes(name) && priced
     ? containers.values().map((spec, index) => ({ ...types[index], ...billingOf(spec, configuration, name) }))
@@ -430,8 +430,8 @@ function billingOf(spec, configuration, name) {
   if (table !== null) {
     const bounds = list(at(table, 'weight_brackets_g'), 'weight_brackets_g').map((grams) => pyInt(grams, 'bracket'));
     const prices = list(at(table, 'prices_minor'), 'prices_minor').map((price) => pyInt(price, 'price'));
-    const minimum = pyInt(getOr(table, 'minimum_charge_minor', 0), 'minimum_charge_minor');
-    const permille = pyInt(getOr(table, 'fuel_surcharge_permille', 0), 'fuel_surcharge_permille');
+    const minimum = pyInt(field(table, 'minimum_charge_minor', 0), 'minimum_charge_minor');
+    const permille = pyInt(field(table, 'fuel_surcharge_permille', 0), 'fuel_surcharge_permille');
     for (let index = 0; index < Math.min(bounds.length, prices.length); index += 1) {
       const base = max(prices[index], minimum);
       brackets.push([bounds[index] * TICKS_PER_GRAM, base + ceilDiv(base * permille, 1000n)]);

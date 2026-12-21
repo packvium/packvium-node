@@ -196,7 +196,7 @@ function requireFixedEntryShape(entry,where,field,u,hullTypes){
   requireFixedOrientation(entry.orientation,hullTypes.has(entry.item_type),where,`${field}/orientation`);
   const instance=fixedInstance(entry);
   if(instance===null||instance<1)throw malformed(`${where}.container_instance counts from 1`,`${field}/container_instance`);
-  const position=hasOwn(entry,'position')?entry.position:{};
+  const position=entry.position??{};
   requirePointShape(position,`${where}.position`,`${field}/position`,malformed);
   for(const axis of AXES)if(hasOwn(position,axis))requireCoordinate(position[axis],`${where}.position.${axis}`,`${field}/position/${axis}`,u);
   const ticks=AXES.map(axis=>scalar(hasOwn(position,axis)?position[axis]:0,u,LEN));
@@ -232,7 +232,8 @@ function requireCoordinate(value,where,field,u){
   try{scalar(value,u,LEN)}
   catch(error){throw malformed(`${where} ${String(error?.message).includes('cannot be negative')?'cannot be negative':'is a measure'}`,field)}
 }
-const fixedInstance=entry=>jsonInteger(hasOwn(entry,'container_instance')?entry.container_instance:1);
+// A null instance or position is the default, as for every optional field (docs/ERRORS.md).
+const fixedInstance=entry=>jsonInteger(entry.container_instance??1);
 /**
  * A point is an object of `x`, `y` and `z` measures; what a measure may be is the length
  * parser's to say, so only the values it would silently misread are refused here. `error`
@@ -259,7 +260,7 @@ function admitFixedPlacements(req,{items,templates,u,clear}){
   const entries=requireFixedPlacementShapes(req.fixed_placements,u,hullItemTypes(req.items));if(!entries.length)return [];
   const rawItems=new Map((req.items??[]).map(raw=>[raw.id,raw])),byId=new Map(templates.map(t=>[t.id,t]));
   const instances=new Map(items.map(item=>[item.id,item])),order=new Map((req.containers??[]).map((raw,index)=>[raw.id,index]));
-  const parsed=entries.map(entry=>{const point=hasOwn(entry,'position')?entry.position:{};
+  const parsed=entries.map(entry=>{const point=entry.position??{};
     return {itemType:entry.item_type,containerType:entry.container_type,instance:fixedInstance(entry),orientation:entry.orientation,
       position:AXES.map(axis=>scalar(hasOwn(point,axis)?point[axis]:0,u,LEN))}});
   for(const entry of parsed){const raw=rawItems.get(entry.itemType);
@@ -2997,6 +2998,11 @@ export function checkRequestShape(req){
   if(!isObject(req))throw new InvalidRequestError('wrong_type','','must be an object');
   checkRequest(req,MEASURES);
 }
+/** A request that passed `checkRequestShape` held to its fixed placements' shape, the next rule
+ *  admission applies, so a fault there is refused as admission would refuse it. O(entries). */
+export function checkFixedPlacementShapes(req){
+  requireFixedPlacementShapes(req.fixed_placements,req.units?.length??'mm',hullItemTypes(req.items));
+}
 function solveChecked(req,clock,solverAlias,startIndex,sharedDeadline,measures){
   const phase={solving:false};
   try{return solveFrame(req,clock,solverAlias,startIndex,sharedDeadline,measures,phase)}
@@ -3259,7 +3265,10 @@ const policyRules=parsePolicy(req.policy);
 // price, so this path can settle on an unpriceable container over a priced one before
 // pricing ever entered the decision -- the same reason it already stands down for a
 // registered policy rule.
-const compact=(policyRules.length||objective==='lowest_landed_cost')?null:compactGridResult(req,{measures,u,ou,ow,clear,objective,dimensionalWeight,solverAlias,metrics,effortStops,effortStopped:()=>effortStopped,effortRemaining,deadline});
+// Under `lowest_cost` with types at different prices the general path builds two
+// container plans and keeps the cheaper; this path commits to one by capacity, so it stands down.
+const pricesDiffer=objective==='lowest_cost'&&new Set((req.containers??[]).map(c=>c.cost_minor??0)).size>1;
+const compact=(policyRules.length||objective==='lowest_landed_cost'||pricesDiffer)?null:compactGridResult(req,{measures,u,ou,ow,clear,objective,dimensionalWeight,solverAlias,metrics,effortStops,effortStopped:()=>effortStopped,effortRemaining,deadline});
 if(compact!==null)return compact;
 const items=[];for(const raw of req.items){const d=measures.sides(raw.dimensions,u),w=measures.weight(raw.weight??0),rots=itemRotations(raw),nesting=raw.nesting_height==null?null:measures.length(raw.nesting_height,u),accepts=acceptedStackingGroups(raw);
   const maxTop=raw.max_top_load==null?null:measures.weight(raw.max_top_load);
@@ -4028,7 +4037,11 @@ const planBound=(plan)=>{const key=planScore(plan,[]),index=objective==='default
 // now; an unpriceable trial still sorts behind every priceable alternative via `addLanded`'s
 // sentinel. Otherwise the round's lead is its progress: pieces placed, or exact (BigInt) volume
 // placed under `maximum_volume`; both sides of a comparison always carry the same type.
-const roundScore=(trial,itemsRemaining)=>{const tmpl=trial.state.tmpl,placed=trial.state.placements.length;
+const roundScore=(trial,itemsRemaining,projectedCost=false)=>{const tmpl=trial.state.tmpl,placed=trial.state.placements.length;
+  // The trial whose container, opened as often as the round's items would need,
+  // costs least -- not the one that seated the most pieces. BigInt: the product can pass 2^53.
+  if(projectedCost){const used=usedVolume(trial.state.placements);
+    return [BigInt(tmpl.cost_minor??0)*BigInt(Math.ceil(itemsRemaining.length/Math.max(placed,1))),-placed,tmpl.cost_minor??0,volume(tmpl.d)-used,tmpl.id]}
   if(objective==='shipping_cost'){
     const billed=heavier(trial.state.payload+tmpl.tare,billedDimensionalWeight(tmpl,trial.state.placements));
     return [-placed,billed,tmpl.id]}
@@ -4119,10 +4132,17 @@ if(containerPlanBeamWidth>1&&solverAlias!=='exact_small'){
     beam=[...dominant.values()].map(plan=>({plan,bound:planBound(plan),remaining:plan.remaining.map(i=>i.id),packed:packedContainerIds(plan)}))
       .sort(compareBeamKeys).slice(0,containerPlanBeamWidth).map(keyed=>keyed.plan)}
   packed.splice(0,packed.length,...incumbent.packed);remaining.splice(0,remaining.length,...incumbent.remaining);seq=incumbent.seq;
-}else while(remaining.length&&packed.length<maxContainers&&!fixedReached){
+}else{
+// The greedy container plan from what the fixed containers left. Under `lowest_cost` it is built
+// twice, ranking rounds by pieces seated and then by projected cost, and the cheaper kept
+//: on 73 conformance requests each rule lost to the other somewhere, so keeping the
+// better is never worse. That doubles container planning for this objective only, O(r * c)
+// trials each. A second plan the limit stopped is dropped with the flags it raised.
+const greedyPlan=(projectedCost)=>{const packed_=packed.slice(),remaining_=remaining.slice(),inventory_=new Map(inventory);let seq_=seq;
+while(remaining_.length&&packed_.length<maxContainers&&!fixedReached){
   if(deadline.expired()){timeLimitReached=true;break}
   if(effortStopped)break;
-  const eligible=templates.filter(c=>inventory.get(c.id)>0&&remaining.some(i=>(!i.eligibleTags.length||i.eligibleTags.some(tag=>(c.tags??[]).includes(tag)))&&i.rots.some(r=>{const d=rotate(i.d,r).map(x=>x+2*clear);return d.every((x,k)=>x<=c.d[k])})));
+  const eligible=templates.filter(c=>inventory_.get(c.id)>0&&remaining_.some(i=>(!i.eligibleTags.length||i.eligibleTags.some(tag=>(c.tags??[]).includes(tag)))&&i.rots.some(r=>{const d=rotate(i.d,r).map(x=>x+2*clear);return d.every((x,k)=>x<=c.d[k])})));
   if(!eligible.length)break;
   // Evaluate every eligible template against the same `remaining` items
   // and commit to whichever placed the most, rather than committing up front to
@@ -4132,15 +4152,27 @@ if(containerPlanBeamWidth>1&&solverAlias!=='exact_small'){
   let winner=null,winnerScore=null;
   for(const tmpl of eligible){
     if(deadline.expired()){timeLimitReached=true;break}
-    const {trial}=trialFor(tmpl,remaining);
+    const {trial}=trialFor(tmpl,remaining_);
     if(!trial.state.placements.length)continue;
-    const score=roundScore(trial,remaining);
+    const score=roundScore(trial,remaining_,projectedCost);
     if(winnerScore==null||compareRound(score,winnerScore)<0){winner={tmpl,...trial};winnerScore=score}
   }
   if(!winner)break;
-  inventory.set(winner.tmpl.id,inventory.get(winner.tmpl.id)-1);
-  seq++;packed.push({...winner.state,seq});
-  remaining.splice(0,remaining.length,...winner.next);
+  inventory_.set(winner.tmpl.id,inventory_.get(winner.tmpl.id)-1);
+  seq_++;packed_.push({...winner.state,seq:seq_});
+  remaining_.splice(0,remaining_.length,...winner.next);
+}
+return {packed:packed_,remaining:remaining_,inventory:inventory_,seq:seq_,reached:timeLimitReached||effortStopped}};
+let plan=greedyPlan(false);
+// Whether the projected-cost plan could cost less: not when every type costs the same and none
+// is made to measure, nor when this plan already costs no more than the cheapest type. O(c + p).
+const costs=new Set(templates.map(c=>c.cost_minor??0)),cheapest=Math.min(...costs);
+const canBeat=(costs.size>1||templates.some(c=>c.machine!=null))&&plan.packed.reduce((sum,c)=>sum+BigInt(c.tmpl.cost_minor??0),0n)>BigInt(cheapest);
+if(objective==='lowest_cost'&&!plan.reached&&!deadline.expired()&&canBeat){
+  const flags=[timeLimitReached,effortStopped],projected=greedyPlan(true);
+  if(!projected.reached&&compareScore(planScore(projected),planScore(plan))<0)plan=projected;else[timeLimitReached,effortStopped]=flags}
+packed.splice(0,packed.length,...plan.packed);remaining.splice(0,remaining.length,...plan.remaining);seq=plan.seq;
+for(const [id,count] of plan.inventory)inventory.set(id,count);
 }
 // Containers are numbered per type in opening order, `T#n`, as in every engine; fixed
 // containers open first, so a fixed placement's instance n is the container emitted as `T#n`.

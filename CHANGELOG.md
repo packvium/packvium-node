@@ -4,6 +4,26 @@ What changed in `@packvium/engine` on npm, release by release. The format follow
 [Keep a Changelog](https://keepachangelog.com/1.1.0/) and this project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.14.0]
+
+Numeric guards, one reading of every request, and cheaper `lowest_cost` answers.
+
+### Changed
+
+- **Refused before any solve:** a seed outside plus or minus 2^53 − 1, more than 1,000,000
+  units in all, and a billing objective whose boxes could bill past 2^63 − 1 ticks.
+  `docs/UPGRADING.md` says what to send instead.
+- **`pack()` refuses an infinity or `NaN`** as `packJson` does.
+- **`lowest_cost` keeps the cheaper of two greedy plans,** so two cheap boxes can replace one
+  dear one.
+- **`validate` reports `policy_rule_broken`;** `approveCatalog` and `approvePolicy` read the
+  whole document.
+
+### Fixed
+
+- `validate` accepts the fallback's own result when a weight or score is a `BigInt`, and
+  `OrderRunResult` keeps a `BigInt` metric.
+
 ## [1.13.0]
 
 Fallback fixes for `shipping_cost` and compressible items, exact execution plans, and more

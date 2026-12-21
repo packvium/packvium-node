@@ -136,6 +136,19 @@ test('a catalog approval leaves other catalogs untouched', () => {
   assert.equal(next.document.catalogs[0], document.catalogs[0]);
 });
 
+test('an approval reads the whole document, so an invalid earlier version is refused', () => {
+  // Every other engine reads the document before approving into it; reading only the appended
+  // version let this one through.
+  const document = { catalogs: [{ catalog_id: 'cartons', versions: [{ effective_at: 1, published_at: 1, snapshot: { cartons: [{ id: 'box' }] } }] }] };
+  assert.throws(() => approveCatalog(recommendation(), document, {
+    catalogId: 'pallets', snapshot: {}, approvedAt: 2, effectiveAt: 2,
+  }), CommerceInputError);
+  const rules = { policy_rules: [{ rule_id: 'old', versions: [{ scope: 'nowhere', action: 'reject', predicates: [], priority: 0, effective_at: 1 }] }] };
+  assert.throws(() => approvePolicy(recommendation(), rules, {
+    ruleId: 'new', scope: 'carrier', action: 'reject', predicates: [], priority: 0, approvedAt: 2, effectiveAt: 2,
+  }), CommerceInputError);
+});
+
 test('an approval that would publish an invalid version publishes nothing', () => {
   assert.throws(() => approveCatalog(recommendation(), {}, {
     catalogId: 'cartons', snapshot: { cartons: [{ id: 'box' }] }, approvedAt: 1, effectiveAt: 1,

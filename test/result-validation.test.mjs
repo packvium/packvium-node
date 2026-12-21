@@ -68,6 +68,16 @@ test('route removal lowers a counted exit when its blocker leaves', () => {
   assert.deepEqual(issues, []);
 });
 
+test('route removal through a floor door sweeps down to the floor', () => {
+  // A stack over the only door, which is in the floor: the lower box carries the upper one,
+  // and the upper one's way down runs through the lower one, so neither can leave first.
+  const spec = { nestingHeight: null, stopIndex: 1n };
+  const entries = ['lower', 'upper'].map((id, index) => [id, { envelope: cuboid(0n, 0n, BigInt(index), 1n, 1n, 1n), spec }]);
+  const issues = [];
+  checkRouteRemovalOrder('box#1', entries, supportGraph(entries), [1n, 1n, 2n], ['-z'], issues);
+  assert.deepEqual(issues.map(({ code }) => code), ['unloading_order_violation']);
+});
+
 test('route removal only compares malformed IDs if the items can leave together', () => {
   const spec = { nestingHeight: null, stopIndex: 1n };
   const entries = [

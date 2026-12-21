@@ -326,3 +326,21 @@ test('a gap at the portable ceiling is still stated', async () => {
   assert.equal(packed.optimality.absolute_gap, Number.MAX_SAFE_INTEGER);
   assert.deepEqual(validateWith(null, request, packed), []);
 });
+
+test('a result stating a gap past the portable ceiling is told so', async () => {
+  // No engine can emit one since; a forged or foreign result still can.
+  const { packFallback } = await import('../fallback.js');
+  const request = {
+    items: [{ id: 'i', dimensions: { length: '10', width: '10', height: '10' } }],
+    containers: [
+      { id: 'cheap', inner_dimensions: { length: '1', width: '1', height: '1' }, cost_minor: 0 },
+      { id: 'big', inner_dimensions: { length: '10', width: '10', height: '10' }, cost_minor: Number.MAX_SAFE_INTEGER },
+    ],
+  };
+  const forged = packFallback(request);
+  forged.score[2] = 2 * Number.MAX_SAFE_INTEGER;
+  forged.optimality.absolute_gap = 2 * Number.MAX_SAFE_INTEGER;
+  const found = validateWith(null, request, forged).map(({ code, detail }) => [code, detail]);
+  assert.deepEqual(found.map(([code]) => code), ['score_mismatch', 'optimality_gap_mismatch']);
+  assert.equal(found[1][1], 'the gap exceeds the portable result ceiling');
+});

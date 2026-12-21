@@ -8,7 +8,8 @@
  * can be written as the reference writes them.
  *
  * A document arrives as JavaScript holds it after `JSON.parse(JSON.stringify(value))`, the
- * same text the compiled addon is handed: a number is an integer when it is integral and
+ * same text the compiled addon is handed (through the package's exact JSON when it holds a
+ * `BigInt`, which then stays one): a number is an integer when it is integral and
  * `JSON.stringify` writes it without an exponent (below 1e21), as Python would then read that
  * text. The port's own integers are `BigInt`, so no arithmetic here is bounded by 2^53.
  */
@@ -45,6 +46,11 @@ export function getOr(value, key, fallback) {
 }
 
 export const getNull = (value, key) => getOr(value, key, null);
+
+/** An optional request field as every engine reads it: absent or null is its default (F-9). */
+export function field(value, key, fallback) {
+  return getNull(value, key) ?? fallback;
+}
 
 /**
  * A field the request schema types boolean: absent or null is its default, and any other

@@ -3,6 +3,7 @@ import {
   FixedPlacementError,
   InvalidRequestError,
   UnsupportedFeatureError,
+  checkFixedPlacementShapes,
   checkRequestShape,
   packFallback,
   rebalanceWeight as rebalanceFallback,
@@ -22,7 +23,7 @@ export { CommerceInputError } from './commerce.js';
 export { parseExact, stringifyExact } from './exact-json.js';
 import { SUITE_VERSION } from './artifacts.js';
 import { validateDocuments } from './result-validation/index.js';
-import { parseExact, stringifyExact } from './exact-json.js';
+import { nonFinitePointer, parseExact, parseRequest, stringifyExact } from './exact-json.js';
 import { packNestedWith } from './nested.js';
 const require = createRequire(import.meta.url);
 
@@ -120,16 +121,31 @@ export function packJsonWith(binding, input) {
   if (binding?.packJson) {
     // The native binding reports errors as text; checking the rule table here first gives a
     // caller the same InvalidRequestError whichever backend answers.
-    checkRequestShape(JSON.parse(input));
+    checkRequestShape(parseRequest(input));
     return answered(() => binding.packJson(input));
   }
-  return stringifyExact(packFallback(JSON.parse(input)));
+  return stringifyExact(packFallback(parseRequest(input)));
 }
 
 // Through `exact-json`, so a weight's `ticks` past 2^53 - 1 arrives as an exact `BigInt` from
 // either backend, and a result holding one can be passed back in (R19-01).
 export function pack(request) {
+  refuseNonFinite(request);
   return parseExact(packJson(stringifyExact(request)));
+}
+
+/**
+ * JSON text holds no infinity and no NaN, so a request holding one cannot reach either backend
+ * as itself. It is refused from the object: by the rule its field breaks when the request or
+ * fixed-placement shape check has one, which is Python's answer, and otherwise as the
+ * pointer-less `invalid_value`.
+ */
+function refuseNonFinite(request) {
+  const pointer = nonFinitePointer(request);
+  if (pointer === null) return;
+  checkRequestShape(request);
+  checkFixedPlacementShapes(request);
+  throw new InvalidRequestError('invalid_value', '', `${pointer} must be a finite number`);
 }
 
 /**
@@ -162,7 +178,7 @@ export function rebalanceWeightWith(binding, request, result, { maxMoves = 64 } 
   return rebalanceFallback(request, result, { maxMoves });
 }
 
-export const version = () => native?.version?.() ?? '1.13.0-js-fallback';
+export const version = () => native?.version?.() ?? '1.14.0-js-fallback';
 
 /**
  * The result is not a document the reference validator can judge (docs/VALIDATION-CONTRACT.md):

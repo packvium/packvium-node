@@ -14,6 +14,7 @@ import {
   compareScenarios, runScenario,
 } from '@packvium/engine/simulation.js';
 import { ProfileReport as reportedType } from '@packvium/engine/pareto.js';
+import { proposeRecommendation } from '@packvium/engine/recommendations.js';
 
 const PIN = new ScenarioVersionPin({ catalogVersion: 1 });
 const DIRECTIONS = { cost: false, utilisation: true };
@@ -88,9 +89,26 @@ test('a boolean is not a metric', () => {
     { message: 'metric values must be finite' });
 });
 
-test('a BigInt is not a metric: metrics are doubles', () => {
-  assert.throws(() => new OrderRunResult({ orderId: 'a', succeeded: true, metrics: { cost: 1n } }),
-    { message: 'metric values must be finite' });
+/** Two arms over orders a and b whose only metric is `cost`, taken from the two lists. */
+const costRuns = (baselineCosts, treatmentCosts) => [baselineCosts, treatmentCosts].map((costs, side) =>
+  runScenario(side ? 'treat' : 'base', PIN, ['a', 'b'],
+    (orderId) => new OrderRunResult({ orderId, succeeded: true, metrics: { cost: costs[orderId === 'a' ? 0 : 1] } })));
+
+test('a BigInt metric is kept, as the reference keeps an int, and averaged as a double', () => {
+  const run = new OrderRunResult({ orderId: 'a', succeeded: true, metrics: { cost: 2n ** 80n } });
+  assert.equal(run.metrics.cost, 2n ** 80n);
+  const [baseline, treatment] = costRuns([5n, 7n], [4, 4]);
+  const recommendation = proposeRecommendation('r', 'p', baseline, treatment,
+    { constraints: ['c'], rollbackPlan: 'x', minimumCohortSize: 1, minimumConfidence: 0 });
+  assert.equal(recommendation.expectedDeltas[0].baselineMean, 6);
+});
+
+// replaces 's refusal of a Number past 2^53 - 1 by the comparison: it is compared by exact value.
+test('a metric past 2^53 - 1 is compared by exact value, a Number against a BigInt included', () => {
+  const [baseline, treatment] = costRuns([2n ** 53n + 1n, 1], [2 ** 53, 1]);
+  assert.equal(compareScenarios(baseline, treatment, { cost: false })[0].winner, 'treatment');
+  const [numberBaseline, numberTreatment] = costRuns([2 ** 53, 1], [2n ** 53n + 1n, 1]);
+  assert.equal(compareScenarios(numberBaseline, numberTreatment, { cost: false })[0].winner, 'baseline');
 });
 
 const pair = (baselineTable, treatmentTable, orders = ['a', 'b']) => [

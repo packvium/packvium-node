@@ -87,8 +87,9 @@ export class ApprovalRecord {
 }
 
 // Left to right, as Python 3.11's `sum()` adds floats, so the mean is the same double.
-// (CPython 3.12 compensates its float sums and can differ in the last place.)
-const mean = (values) => values.reduce((total, value) => total + value, 0) / values.length;
+// (CPython 3.12 compensates its float sums and can differ in the last place.) A run metric may
+// be a BigInt, as Python's may be an int, so each value is read as a double first.
+const mean = (values) => values.reduce((total, value) => total + Number(value), 0) / values.length;
 
 /**
  * The orders both arms succeeded on, and per metric both reported, the paired values. A delta
@@ -171,10 +172,10 @@ const isMapping = (value) => value !== null && typeof value === 'object' && !Arr
  * entries are shared: O(entries + versions of that history) plus the new version's size.
  */
 function appendVersion(document, listKey, idKey, id, version) {
-  const entries = isMapping(document) ? document[listKey] ?? [] : null;
-  if (!Array.isArray(entries) || !entries.every((entry) => isMapping(entry) && Array.isArray(entry.versions))) {
-    loadDocument(document);
-  }
+  // The whole document is read first, as every other engine reads it before approving into it:
+  // checking only its shape let an invalid earlier version through.
+  loadDocument(document);
+  const entries = document[listKey] ?? [];
   loadDocument({ [listKey]: [{ [idKey]: id, versions: [version] }] });
   const at = entries.findIndex((entry) => entry[idKey] === id);
   const history = at < 0 ? [] : entries[at].versions;
@@ -188,9 +189,10 @@ function appendVersion(document, listKey, idKey, id, version) {
  * Publish an approved catalog proposal by appending `snapshot` to catalog `catalogId` of a
  * canonical commerce document (docs/COMMERCE-API.md), the JavaScript package's append-only
  * catalog history. Returns the approval and the new document; the given one is unchanged. An
- * invalid snapshot is a `CommerceInputError`, and nothing is published. O(catalogs + versions of
- * that catalog + the snapshot), so n approvals of one growing history copy O(n^2) entries in
- * all, the price of an immutable document; the reference's registry appends in place.
+ * invalid snapshot, or an invalid document, is a `CommerceInputError`, and nothing is published.
+ * O(document + the snapshot): the whole document is read, as the other engines read it before
+ * approving into it, so n approvals of one growing history cost O(n^2) in all, the price of an
+ * immutable document; the reference's registry appends in place.
  */
 export function approveCatalog(recommendation, document, options) {
   const { catalogId, snapshot, approvedAt, effectiveAt } = requireOptions(
@@ -210,7 +212,7 @@ export function approveCatalog(recommendation, document, options) {
  * Publish an approved policy proposal by appending a version of rule `ruleId` to a canonical
  * commerce document, with the scope, action, predicates and priority in the document's own
  * spelling. Returns the approval and the new document, as `approveCatalog` does, at the same
- * cost: O(rules + versions of that rule + the new version).
+ * cost: O(document + the new version).
  */
 export function approvePolicy(recommendation, document, options) {
   const {

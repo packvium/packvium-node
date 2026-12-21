@@ -19,7 +19,7 @@
 
 import { isDeepStrictEqual } from 'node:util';
 
-import { own, pythonListRepr, pythonRepr, requireInteger, sameInteger, sortedText } from './intelligence-support.js';
+import { admittedNumber, own, pythonListRepr, pythonRepr, requireInteger, sameInteger, sortedText } from './intelligence-support.js';
 
 /** Base class for every outcome-domain error this module throws. */
 export class OutcomeError extends Error {
@@ -86,6 +86,20 @@ function validatePayload(eventType, payload) {
 }
 
 /**
+ * A copy of `payload` with every number read as the admission reads it, so `5`, `5.0` and `5n`
+ * are one value and `-0` is `0` (D-6). A number past plus or minus 2^53 - 1 is kept as
+ * given, a BigInt as a BigInt and a Number as a Number, and two are one value when their exact
+ * values are equal (the owner's decision of 2026-12-19: no range refusal). O(fields).
+ */
+function admittedPayload(payload) {
+  const admitted = {};
+  for (const [name, value] of Object.entries(payload)) {
+    admitted[name] = admittedNumber(value);
+  }
+  return admitted;
+}
+
+/**
  * One immutable fact about one decision. A correction is a new event whose `supersedes` names
  * this one's `eventId`. `recordedAt` is an integer instant from the caller's own system.
  */
@@ -99,18 +113,34 @@ export class OutcomeEvent {
     this.eventId = eventId;
     this.decisionId = decisionId;
     this.eventType = eventType;
-    this.payload = Object.freeze({ ...payload });
+    this.payload = Object.freeze(admittedPayload(payload));
     this.recordedAt = recordedAt;
     this.supersedes = supersedes;
     Object.freeze(this);
   }
 }
 
+/**
+ * Payload equality: the same fields, and two numbers equal when their exact values are, a Number
+ * against a BigInt included (`2 ** 60 == 2n ** 60n`), where `isDeepStrictEqual` calls them different.
+ */
+function samePayload(left, right) {
+  const names = Object.keys(left);
+  if (!isDeepStrictEqual(names.sort(), Object.keys(right).sort())) return false;
+  return names.every((name) => {
+    const [a, b] = [left[name], right[name]];
+    const numeric = (typeof a === 'number' || typeof a === 'bigint') && (typeof b === 'number' || typeof b === 'bigint');
+    // `==` between a Number and a BigInt compares the mathematical values; NaN is never equal.
+    // eslint-disable-next-line eqeqeq
+    return numeric ? a == b : isDeepStrictEqual(a, b);
+  });
+}
+
 /** Content equality, as the reference's dataclass compares: payloads deeply, key order aside. */
 function sameEvent(left, right) {
   return left.eventId === right.eventId && left.decisionId === right.decisionId
     && left.eventType === right.eventType && sameInteger(left.recordedAt, right.recordedAt)
-    && left.supersedes === right.supersedes && isDeepStrictEqual(left.payload, right.payload);
+    && left.supersedes === right.supersedes && samePayload(left.payload, right.payload);
 }
 
 /** The events of a fold that no other event among them supersedes. O(n). */

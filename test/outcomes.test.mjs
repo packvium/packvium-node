@@ -12,6 +12,8 @@ import {
   DuplicateEventMismatchError, OutcomeError, OutcomeEvent, OutcomeEventNotFoundError, OutcomeEventType, OutcomeLedger,
 } from '@packvium/engine/outcomes.js';
 
+import { oneBoxScore } from './one-box-score.mjs';
+
 const SHIPPED = OutcomeEventType.ACTUAL_CARTON;
 const DAMAGE = OutcomeEventType.DAMAGE;
 
@@ -168,3 +170,85 @@ test('the domain errors share one base', () => {
   assert.ok(new OutcomeEventNotFoundError('x') instanceof OutcomeError);
   assert.ok(new DuplicateEventMismatchError('x') instanceof OutcomeError);
 });
+
+//, D-6: identical content is compared after the integer admission commerce and revisions use.
+const missing = (quantity) => new OutcomeEvent({
+  eventId: 'e1', decisionId: 'd1', eventType: OutcomeEventType.ITEM_MISSING,
+  payload: { item_type: 'cube', quantity }, recordedAt: 100,
+});
+
+test('a whole number, its BigInt and negative zero are the content they stand for', () => {
+  const ledger = new OutcomeLedger();
+  const first = ledger.record(missing(5));
+  assert.equal(ledger.record(missing(5n)), first);
+  const zero = new OutcomeLedger();
+  zero.record(missing(0));
+  zero.record(missing(-0));
+  assert.equal(zero.eventsForDecision('d1').length, 1);
+});
+
+test('a different number is still a mismatch', () => {
+  const ledger = new OutcomeLedger();
+  ledger.record(missing(5));
+  assert.throws(() => ledger.record(missing(5.5)), DuplicateEventMismatchError);
+});
+
+// replaces 's "a number integral past the exact range is refused" test: it is admitted as given.
+test('a number past the exact range is admitted as given, its edge too', () => {
+  for (const quantity of [2 ** 53, -(2 ** 53), 1e300, 2n ** 53n, 2n ** 70n]) {
+    assert.equal(missing(quantity).payload.quantity, quantity);
+  }
+  assert.equal(missing(2n ** 53n - 1n).payload.quantity, Number.MAX_SAFE_INTEGER);
+});
+
+const chosen = (score, eventId = 'e1') => new OutcomeEvent({
+  eventId, decisionId: 'd1', eventType: OutcomeEventType.ALTERNATIVE_CHOSEN, payload: { objective_score: score }, recordedAt: 0,
+});
+
+test('a stored event with a BigInt score past the range replays losslessly', () => {
+  const score = oneBoxScore()[1];
+  assert.equal(score, 3628738960000000000n);
+  for (const value of [2n ** 53n, -(2n ** 53n), 2n ** 53n + 1n, -(2n ** 53n) - 1n, score, score + 1n, 2n ** 63n - 1n]) {
+    assert.equal(chosen(value).payload.objective_score, value);
+  }
+});
+
+test('an equal repeat of a big score is idempotent and a neighbour is different content', () => {
+  const ledger = new OutcomeLedger();
+  const first = ledger.record(chosen(3628738960000000000n));
+  assert.equal(ledger.record(chosen(3628738960000000000n)), first);
+  for (const other of [3628738960000000001n, 3628738959999999999n, -3628738960000000000n]) {
+    assert.throws(() => ledger.record(chosen(other)), DuplicateEventMismatchError);
+  }
+  assert.deepEqual(ledger.eventsForDecision('d1'), [first]);
+});
+
+test('a refused event, of any kind, leaves the ledger unchanged', () => {
+  const ledger = new OutcomeLedger();
+  const kept = ledger.record(chosen(3628738960000000000n));
+  assert.throws(() => new OutcomeEvent({ eventId: 'e2', decisionId: 'd1', eventType: OutcomeEventType.ALTERNATIVE_CHOSEN,
+    payload: { unsupported: 1 }, recordedAt: 0 }), { name: 'UnsupportedOutcomeFieldError' });
+  assert.throws(() => ledger.record(chosen(3628738960000000001n)), DuplicateEventMismatchError);
+  assert.throws(() => ledger.record(new OutcomeEvent({
+    eventId: 'e3', decisionId: 'd1', eventType: OutcomeEventType.ALTERNATIVE_CHOSEN,
+    payload: { objective_score: 3628738960000000000n }, recordedAt: 0, supersedes: 'missing',
+  })), OutcomeEventNotFoundError);
+  assert.deepEqual(ledger.eventsForDecision('d1'), [kept]);
+});
+
+test('a Number equal to the BigInt is one content, a neighbouring Number is a mismatch', () => {
+  for (const [integer, number] of [[3628738960000000000n, 3628738960000000000], [2n ** 60n, 2 ** 60], [-(2n ** 60n), -(2 ** 60)]]) {
+    const ledger = new OutcomeLedger();
+    const first = ledger.record(chosen(integer));
+    assert.equal(ledger.record(chosen(number)), first);
+    assert.deepEqual(ledger.eventsForDecision('d1'), [first]);
+    assert.throws(() => ledger.record(chosen(number + 1024)), DuplicateEventMismatchError);
+  }
+});
+
+test('events with big scores replay in recorded order', () => {
+  const ledger = new OutcomeLedger();
+  [3628738960000000000n, 5n, 2n ** 53n + 1n].forEach((score, index) => ledger.record(chosen(score, `e${index}`)));
+  assert.deepEqual(ids(ledger.eventsForDecision('d1')), ['e0', 'e1', 'e2']);
+});
+

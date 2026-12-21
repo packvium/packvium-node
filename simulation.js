@@ -105,7 +105,9 @@ export class OrderRunResult {
     if (succeeded && entries.length === 0) throw new RangeError('a succeeded run must report at least one metric');
     if (!succeeded && !failureReason) throw new RangeError('a failed run must record a failure_reason');
     if (entries.some(([name]) => !name)) throw new RangeError('metric names must be non-empty');
-    if (entries.some(([, value]) => typeof value !== 'number' || !Number.isFinite(value))) {
+    // A BigInt is finite, as Python's int is: one past 2^53 - 1 is refused by the comparison,
+    // which names it, not here.
+    if (entries.some(([, value]) => typeof value !== 'bigint' && (typeof value !== 'number' || !Number.isFinite(value)))) {
       throw new RangeError('metric values must be finite');
     }
     this.orderId = orderId;
