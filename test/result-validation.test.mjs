@@ -211,3 +211,61 @@ for (const [name, native] of validators()) test(`the ${name} validator judges co
   assert.equal(result.containers[0].used_volume_ticks3, pack(request(0.000124)).containers[0].used_volume_ticks3);
   assert.deepEqual(validateWith(native, request(0.0001245), result), []);
 });
+
+const portCodes = (request, result) => validateWith(null, request, result).map((issue) => `${issue.code}: ${issue.detail}`);
+
+test('the port accepts only the whole `<id>@<version>` as a policy citation', () => {
+  const request = {
+    policy: {
+      as_of: 1,
+      rules: [{ id: 'cold-chain', version: 1, effective_at: 1, priority: 1,
+        require_container_tag: { item_tag: 'food', container_tag: 'reefer' } }],
+    },
+    items: [{ ...REQUEST.items[0], quantity: 1, tags: ['food'] }],
+    containers: REQUEST.containers,
+  };
+  const result = pack(request);
+  for (const citation of ['cold-chain@1', 'cold-chain@1: reefer only']) {
+    result.unpacked_items[0].details = [citation];
+    assert.deepEqual(portCodes(request, result), []);
+  }
+  for (const citation of ['not-cold-chain@1: a longer id', 'cold-chain@12: a longer version']) {
+    result.unpacked_items[0].details = [citation];
+    assert.deepEqual(portCodes(request, result), [
+      `invalid_proven_reason: cube#1: cites '${citation}', which names no rule that actually blocks it`,
+    ]);
+  }
+});
+
+test('the port holds a reported gross weight to the tare plus the payload', () => {
+  const request = {
+    items: [{ ...REQUEST.items[0], weight: '1000 g' }],
+    containers: [{ ...REQUEST.containers[0], tare_weight: '300 g' }],
+  };
+  const result = JSON.parse(JSON.stringify(pack(request)));
+  assert.deepEqual(portCodes(request, result), []);
+  const { ticks } = result.containers[0].gross_weight;
+  result.containers[0].gross_weight.ticks = ticks - 1;
+  assert.deepEqual(portCodes(request, result), [`gross_weight_mismatch: box#1: reported ${ticks - 1}, computed ${ticks}`]);
+  delete result.containers[0].gross_weight;
+  assert.deepEqual(portCodes(request, result), []);
+  result.containers[0].gross_weight = ticks;
+  assert.throws(() => validateWith(null, request, result), (error) => error instanceof MalformedResult && error.kind === 'shape');
+});
+
+test('the port reports two containers that share an id', () => {
+  const request = { items: [{ ...REQUEST.items[0], quantity: 3 }], containers: REQUEST.containers };
+  const result = JSON.parse(JSON.stringify(pack(request)));
+  result.containers[1].id = result.containers[0].id;
+  assert.ok(portCodes(request, result).includes('duplicate_container_id: box#1'));
+});
+
+test('the port judges a request quantity by value and refuses one that is not an integer', () => {
+  const result = pack(REQUEST);
+  const asking = (quantity) => ({ ...REQUEST, items: [{ ...REQUEST.items[0], quantity }] });
+  assert.deepEqual(portCodes(asking(2.0), result), []);
+  for (const quantity of [2.5, '2', true]) {
+    assert.throws(() => validateWith(null, asking(quantity), result), (error) => error instanceof MalformedResult
+      && error.message.includes('items[0].quantity must be an integer'));
+  }
+});

@@ -37,14 +37,16 @@ test('each start gets its own effort budget and reports the selected start count
   assert.equal(single.algorithm.metrics.search_nodes_expanded, 5);
   assert.equal(single.summary.packed_item_count, 5);
   assert.equal(single.termination.code, 'effort_limit');
-  assert.deepEqual(single.termination.starts.map((start) => [start.started, start.truncated]), [[true, true]]);
+  // The ordering and the block start `balanced` adds to it, one item type included.
+  assert.deepEqual(single.termination.starts.map((start) => [start.started, start.truncated]),
+    [[true, true], [true, true]]);
 
   const result = packFallback(scene(configuration));
   assert.equal(result.algorithm.metrics.search_nodes_expanded, 5);
   assert.equal(result.summary.packed_item_count, 5);
   assert.equal(result.termination.code, 'effort_limit');
   assert.deepEqual(result.termination.starts.map((start) => [start.started, start.truncated]),
-    [[true, true], ...Array.from({ length: 8 }, () => [true, true])]);
+    Array.from({ length: 10 }, () => [true, true]));
 });
 
 test('the public validator accepts budgeted portfolio metrics and rejects a single-start overshoot', () => {

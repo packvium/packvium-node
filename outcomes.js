@@ -89,14 +89,36 @@ function validatePayload(eventType, payload) {
  * A copy of `payload` with every number read as the admission reads it, so `5`, `5.0` and `5n`
  * are one value and `-0` is `0` (D-6). A number past plus or minus 2^53 - 1 is kept as
  * given, a BigInt as a BigInt and a Number as a Number, and two are one value when their exact
- * values are equal (the owner's decision of 2026-12-19: no range refusal). O(fields).
+ * values are equal (the owner's decision of 2026-12-19: no range refusal). A NaN at any
+ * depth is refused: it equals nothing, itself included, so no redelivery of the event could ever
+ * match. O(payload).
  */
 function admittedPayload(payload) {
-  const admitted = {};
-  for (const [name, value] of Object.entries(payload)) {
-    admitted[name] = admittedNumber(value);
+  for (const name of sortedText(Object.keys(payload))) {
+    if (holdsNaN(payload[name])) throw new RangeError(`payload field ${pythonRepr(name)} is not a number`);
   }
-  return admitted;
+  return Object.fromEntries(Object.entries(payload).map(([name, value]) => [name, admittedValue(value)]));
+}
+
+const isPlainObject = (value) => value !== null && typeof value === 'object'
+  && [Object.prototype, null].includes(Object.getPrototypeOf(value));
+
+function holdsNaN(value) {
+  if (typeof value === 'number') return Number.isNaN(value);
+  if (Array.isArray(value)) return value.some(holdsNaN);
+  return isPlainObject(value) && Object.values(value).some(holdsNaN);
+}
+
+/**
+ * One payload value, its nested lists and maps copied and frozen: the caller keeps the ones it
+ * passed, and changing them must not rewrite a recorded event.
+ */
+function admittedValue(value) {
+  if (Array.isArray(value)) return Object.freeze(value.map(admittedValue));
+  if (isPlainObject(value)) {
+    return Object.freeze(Object.fromEntries(Object.entries(value).map(([name, entry]) => [name, admittedValue(entry)])));
+  }
+  return admittedNumber(value);
 }
 
 /**

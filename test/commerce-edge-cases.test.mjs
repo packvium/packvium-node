@@ -322,14 +322,14 @@ test('a value of a type the predicate does not compare simply does not match', (
   assert.equal(result.decision.allowed, true);
 });
 
-test('an in predicate over a non-list, non-string value matches nothing', () => {
+test('an in predicate over a non-list, non-string value is refused', () => {
   const document = policyDocument({
     predicates: [{ scope: 'hazmat', field: 'f', operator: 'in', value: 7 }],
   });
 
-  const result = evaluatePolicy(document, { scope: 'hazmat', context: { f: 7 }, as_of: 0 });
-
-  assert.equal(result.decision.allowed, true);
+  assert.throws(() => evaluatePolicy(document, { scope: 'hazmat', context: { f: 7 }, as_of: 0 }), {
+    name: 'CommerceInputError', message: 'document.policy_rules: an in/not_in predicate needs a list, object or string value',
+  });
 });
 
 test('an explicitly null optional field means the same as an omitted one', () => {

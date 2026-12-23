@@ -165,6 +165,20 @@ function payloadOf(placements, items) {
 }
 
 /**
+ * A reported `gross_weight` is the container's tare plus what it holds. The billed weight of
+ * the shipping objectives is read from it, so a wrong one would carry a wrong score. O(p).
+ */
+export function checkGrossWeight(packed, spec, items, issues) {
+  const reported = getNull(packed, 'gross_weight');
+  if (reported === null) return;
+  const computed = spec.tareWeight + payloadOf(list(at(packed, 'placements'), 'placements'), items);
+  const ticks = getNull(reported, 'ticks');
+  if (!pyEq(ticks, computed)) {
+    issues.push(issue('gross_weight_mismatch', `${pyStr(at(packed, 'id'))}: reported ${pyStr(ticks)}, computed ${computed}`));
+  }
+}
+
+/**
  * Recompute a made-to-measure container's box from its placements alone and return the spec
  * every later check uses: the recomputed box, never the reported one. O(p).
  */

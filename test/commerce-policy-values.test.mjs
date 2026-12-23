@@ -68,3 +68,16 @@ test('a __proto__ key in a walked object stays an own key', () => {
   assert.equal(decision('in', value, { x: '__proto__' }).allowed, false);
   assert.equal(decision('equals', value, { x: JSON.parse('{"__proto__": 1.0}') }).allowed, false);
 });
+
+test('membership in a value that holds nothing is refused once reached', () => {
+  // An answer would let `not_in 5` allow everything. A rule nobody reaches still changes nothing.
+  for (const operator of ['in', 'not_in']) {
+    for (const value of [5, true]) {
+      assert.throws(() => decision(operator, value, { x: 1 }), {
+        name: 'CommerceInputError',
+        message: 'document.policy_rules: an in/not_in predicate needs a list, object or string value',
+      });
+      assert.equal(decision(operator, value, {}).allowed, true);
+    }
+  }
+});

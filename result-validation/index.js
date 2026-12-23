@@ -20,10 +20,12 @@ import {
   checkAccounting, checkCurrency, checkStructure,
 } from './accounting.js';
 import { checkOptimalityBound } from './bound.js';
-import { checkAchievedExtent, checkContainer, checkMadeToMeasure } from './container.js';
+import {
+  checkAchievedExtent, checkContainer, checkGrossWeight, checkMadeToMeasure,
+} from './container.js';
 import { checkAlgorithmMetrics, checkEffortBudget, checkResultFacts } from './facts.js';
 import {
-  PyDict, at, flag, field, getNull, getOr, has, list, optInt,
+  PyDict, at, flag, field, getNull, getOr, has, list, wholeField,
 } from './json.js';
 import { materialize } from './lattice.js';
 import { checkPlacementIds } from './placement-ids.js';
@@ -72,6 +74,18 @@ function checkInfeasibleProof(result, issues) {
   }
 }
 
+/** No two containers carry one id: a group split over two of them would read as together. One that
+ *  states none is judged as before, by the ids of its placements. */
+function checkContainerIds(result, issues) {
+  const seen = new PyDict();
+  for (const container of list(at(result, 'containers'), 'result.containers')) {
+    const id = getNull(container, 'id');
+    if (typeof id !== 'string') continue;
+    if (seen.has(id)) issues.push(issue('duplicate_container_id', id));
+    seen.set(id, true);
+  }
+}
+
 /** Each packed container against its type, a made-to-measure box recomputed first; returns those boxes by id. */
 function checkContainers(validated, reported, context, globalSupport, issues) {
   const fabricated = new PyDict();
@@ -86,6 +100,7 @@ function checkContainers(validated, reported, context, globalSupport, issues) {
     const compact = has(originals[index], 'lattice_summary');
     const spec = checkMadeToMeasure(packed, compact, declared, context.items, context.clearance, issues);
     if (spec.madeToMeasure !== null) fabricated.set(at(packed, 'id'), spec);
+    else checkGrossWeight(packed, spec, context.items, issues);
     checkContainer(packed, spec, context.items, context.clearance, globalSupport, issues);
     checkPolicyRules(packed, spec, context.items, context.policyRules, issues);
     checkAchievedExtent(packed, spec, context.clearance, issues);
@@ -106,7 +121,7 @@ function checkContainerCounts(validated, configuration, containers, issues) {
       issues.push(issue('container_inventory_exceeded', `${pyStr(containerType)}: used ${count}, available ${quantity}`));
     }
   }
-  const limit = optInt(getNull(configuration, 'max_containers'), 'max_containers');
+  const limit = wholeField(configuration, 'max_containers', null, 'configuration');
   if (limit !== null && BigInt(opened.length) > limit) {
     issues.push(issue('max_containers_exceeded', `${opened.length} containers opened, limit ${limit}`));
   }
@@ -140,6 +155,7 @@ function judge(request, result) {
   const fabricated = checkContainers(validated, result, context, globalSupport, issues);
   checkContainerCounts(validated, configuration, containers, issues);
   checkFixedPlacements(request, validated, unit, issues);
+  checkContainerIds(validated, issues);
   checkPlacementIds(result, issues);
   checkGroups(request, validated, issues);
   checkSolverSelection(request, validated, issues);

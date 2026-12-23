@@ -229,7 +229,7 @@ test('a malformed rule set is refused before either solver path runs', () => {
     items: [{ id: 'plain', quantity: 4, dimensions: mm(100) }],
     configuration: { require_placement_coordinates: false },
   });
-  assert.throws(() => packFallback(request), PolicyError);
+  assert.throws(() => packFallback(request), { name: 'InvalidRequestError', code: 'invalid_request' });
 });
 
 test('a rule set stands the lattice fast path down', () => {
