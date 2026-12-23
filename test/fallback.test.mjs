@@ -12,6 +12,7 @@ import {
   verifyLoadingPrefixBusinessRules, __ratiosForTests, __planBeamForTests,
 } from '../fallback.js';
 import { objective as recomputeObjective, validate } from './validate.mjs';
+import { validateDocuments } from '../result-validation/index.js';
 import { parseExact, stringifyExact } from '../exact-json.js';
 
 /**
@@ -3309,6 +3310,57 @@ test('an added block start that exhausts its effort says so', () => {
   assert.deepEqual(validate(payload, result), []);
 });
 
+// Six lie flat in this box as one lattice, and seven with two turned into the strip it
+// leaves.
+const stripLoad = (quantity, configuration, limits = {}) => request(
+  [{ id: 'carton', quantity, dimensions: mm(100, 200, 200) }],
+  [box('box', 500, 300, 200, limits)],
+  { configuration },
+);
+const blockStarts = (result) => startIds(result).filter((id) => id.startsWith('homogeneous_blocks')).length;
+
+for (const profile of ['fast', 'balanced', 'exact_small']) {
+  for (const coordinates of [true, false]) {
+    const configuration = { solver_profile: profile, require_placement_coordinates: coordinates };
+
+    test(`a lattice that attains the bound ends the search (${profile}, coordinates ${coordinates})`, () => {
+      const result = packFallback(stripLoad(6, configuration));
+      assert.equal(blockStarts(result), 0);
+      assert.equal(result.summary.container_count, 1);
+    });
+
+    test(`a lattice above the bound is followed by the block start (${profile}, coordinates ${coordinates})`, () => {
+      const result = packFallback(stripLoad(14, configuration));
+      assert.equal(blockStarts(result), 1);
+      assert.equal(result.summary.container_count, 2);
+      assert.equal(result.algorithm.solver, blockStartId);
+    });
+  }
+
+  test(`the block start completes what one lattice leaves out (${profile})`, () => {
+    const result = packFallback(stripLoad(7, { solver_profile: profile }, { quantity: 1 }));
+    assert.equal(result.unpacked_items.length, 0);
+    assert.equal(result.algorithm.solver, blockStartId);
+  });
+}
+
+test('a restart budget of one leaves a lattice above the bound alone', () => {
+  const result = packFallback(stripLoad(14, { solver_profile: 'fast', effort_budget: { max_restarts: 1 } }));
+  assert.deepEqual(startIds(result), ['javascript_fallback']);
+  assert.equal(result.summary.container_count, 3);
+});
+
+for (const coordinates of [true, false]) {
+  test(`a lattice answer stands where a block start would scan too much (coordinates ${coordinates})`, () => {
+    // 3,500 items at six a box make 584 boxes: items x containers passes 2,000,000.
+    const result = packFallback(stripLoad(3_500, {
+      solver_profile: 'fast', require_placement_coordinates: coordinates, time_limit_ms: 60_000,
+    }));
+    assert.equal(result.summary.container_count, 584);
+    assert.deepEqual(startIds(result), ['javascript_fallback']);
+  });
+}
+
 // ------------------------------------------------------------ stacking groups
 
 const twoTier = (lower, upper, rest = {}) => request(
@@ -3631,4 +3683,70 @@ test('layer and maximal_spaces rank candidates by Rust\'s far-corner key (S-08)'
       [placement.item_type, placement.orientation, ...['x', 'y', 'z'].map(axis => placement.position[axis].ticks)]));
     assert.deepEqual(placements, expected, solver);
   }
+});
+
+test('an item too large only with its clearance is not blamed on its rotation', () => {
+  const request = {
+    units: { length: 'mm' },
+    configuration: { clearance: '25.4' },
+    items: [{ id: 'long', allowed_rotations: ['WHL'], dimensions: { length: '330.2', width: '203.2', height: '177.8' } }],
+    containers: [{ id: 'box', inner_dimensions: { length: '228.6', width: '355.6', height: '304.8' } }],
+  };
+  const result = packFallback(request);
+  assert.equal(result.unpacked_items[0].reason, 'no_compatible_container_dimensions');
+  assert.deepEqual(validateDocuments(request, result), { issues: [] });
+});
+
+test('an item turned shorter than its nesting height is never placed below the floor', () => {
+  const request = {
+    units: { length: 'mm' },
+    items: [
+      { id: 'cup', dimensions: { length: '101.6', width: '101.6', height: '203.2' }, nesting_height: '177.8' },
+      { id: 'block', dimensions: { length: '50.8', width: '127', height: '50.8' } },
+    ],
+    containers: [{ id: 'box', inner_dimensions: { length: '508', width: '558.8', height: '381' } }],
+  };
+  const result = packFallback(request);
+  assert.deepEqual(result.unpacked_items, []);
+  assert.deepEqual(validateDocuments(request, result), { issues: [] });
+});
+
+test('a restart budget counts the refinement run of a quality plan as a start', () => {
+  const request = {
+    units: { length: 'mm' },
+    items: [
+      { id: 'h', quantity: 2, dimensions: { length: '10', width: '10', height: '10' } },
+      { id: 'p', quantity: 2, dimensions: { length: '7', width: '7', height: '7' } },
+    ],
+    containers: [{ id: 'box', inner_dimensions: { length: '40', width: '40', height: '40' } }],
+  };
+  for (let limit = 1; limit <= 12; limit += 1) {
+    const budgeted = { ...request, configuration: { solver_profile: 'quality', time_limit_ms: 60_000, effort_budget: { max_restarts: limit } } };
+    const result = packFallback(budgeted);
+    assert.ok(result.termination.starts.filter((start) => start.started).length <= limit, `max_restarts=${limit}`);
+    assert.deepEqual(validateDocuments(budgeted, result), { issues: [] });
+  }
+});
+
+test('a cheaper lowest-cost plan a budget leaves unfinished is never dropped in silence', () => {
+  // Every budget either finds the cheaper plan or says a larger one could change the answer.
+  const request = {
+    units: { length: 'mm' },
+    items: [{ id: 'cube', quantity: 8, dimensions: { length: '100', width: '100', height: '100' } }],
+    containers: [
+      { id: 'dear', cost_minor: 1000, inner_dimensions: { length: '200', width: '200', height: '200' } },
+      { id: 'cheap', cost_minor: 100, inner_dimensions: { length: '200', width: '200', height: '100' } },
+    ],
+  };
+  const seen = new Set();
+  for (let budget = 8; budget <= 600; budget += 8) {
+    const result = packFallback({ ...request, configuration: {
+      solver_profile: 'fast', objective: 'lowest_cost', time_limit_ms: 60_000, solvers: ['extreme_points'],
+      effort_budget: { max_candidates_evaluated: budget },
+    } });
+    const best = result.containers.map((container) => container.container_type).join() === 'cheap,cheap';
+    assert.ok(best || result.termination.any_start_truncated, `budget ${budget}`);
+    seen.add(best);
+  }
+  assert.deepEqual([...seen].sort(), [false, true]);
 });

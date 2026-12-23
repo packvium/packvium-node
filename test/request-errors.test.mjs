@@ -481,3 +481,72 @@ test('a hull lists at most 32 vertices, refused before any hull is built (K3)', 
     assert.ok(!/at most 32 vertices/.test(error.message), error.message);
   }
 });
+
+test('a malformed policy is a request error like any other part of the request', () => {
+  assertRefusedWith((r) => { r.policy = 5; }, 'invalid_request: policy must be an object');
+});
+
+test('a measure object holds a number or text, not something that coerces to one', () => {
+  for (const value of [[1], null, {}]) {
+    assertRefused((r) => { r.items[0].weight = { value }; }, 'wrong_type', '/items/0/weight', 'must be a measure');
+  }
+});
+
+test('a catalog version is an integer by value and one every engine holds', () => {
+  const declare = (version) => {
+    const request = base();
+    request.catalog_versions_used = [{ catalog_id: 'c', version, effective_at: 0, resolved_at: 0 }];
+    return packFallback(request).catalog_versions_used[0].version;
+  };
+  assert.equal(declare(2.0), 2);
+  assert.equal(declare(2n), 2);
+  assert.equal(declare(2n ** 63n - 1n), 2n ** 63n - 1n);
+  assert.throws(() => declare(2 ** 53), {
+    name: 'InvalidRequestError', message: /catalog_versions_used\[0\]\.version must be <= 9007199254740991/,
+  });
+  assert.throws(() => declare(2n ** 63n), { message: /must be <= 9223372036854775807/ });
+});
+
+test('a null catalog list is the field left out, and a divisor nothing reads is admitted', () => {
+  const request = { ...base(), catalog_versions_used: null };
+  assert.deepEqual(packFallback(request).catalog_versions_used, []);
+  for (const extra of [{}, { objective: null }]) {
+    const billed = base();
+    Object.assign(billed.configuration, { dimensional_weight_divisor: 5000, ...extra });
+    assert.equal(packFallback(billed).complete, true);
+  }
+});
+
+test('an empty list, an empty id and an outer size below the inner one are refused as a whole', () => {
+  const smaller = { length: 1, width: 100000, height: 100000 };
+  const cases = [
+    [(r) => { r.items = []; }, 'at least one item is required'],
+    [(r) => { r.containers = []; }, 'at least one container is required'],
+    [(r) => { r.items[0].id = ''; }, 'item id is required'],
+    [(r) => { r.containers[0].id = ''; }, 'container id is required'],
+    [(r) => { r.containers[0].outer_dimensions = smaller; }, 'outer dimensions cannot be smaller than inner dimensions'],
+  ];
+  for (const [change, detail] of cases) {
+    const request = base();
+    change(request);
+    assert.throws(() => packFallback(request), { name: 'InvalidRequestError', reason: 'invalid_value', field: '',
+      message: `invalid_request: ${detail}` });
+  }
+});
+
+test('an outer size equal to the inner one is accepted', () => {
+  const request = base();
+  request.containers[0].outer_dimensions = { ...request.containers[0].inner_dimensions };
+  assert.doesNotThrow(() => packFallback(request));
+});
+
+test('axles that are not a front and a rear one inside the container are refused', () => {
+  const axles = (...positions) => (request) => {
+    request.containers[0].axles = positions.map((position) => ({ position }));
+  };
+  const field = '/containers/0/axles';
+  assertRefused(axles('10'), 'invalid_value', field, 'must list exactly the front and the rear axle');
+  assertRefused(axles('20', '10'), 'invalid_value', field,
+    'must place the front axle nearer the origin than the rear axle');
+  assertRefused(axles('10', '201'), 'invalid_value', field, 'must lie within inner_dimensions length');
+});

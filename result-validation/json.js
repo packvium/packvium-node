@@ -96,6 +96,15 @@ export function int(value, what) {
 
 export const optInt = (value, what) => (value === null ? null : int(value, what));
 
+/** An integer request field: a fraction, text or boolean is refused rather than counted with. */
+export function wholeField(raw, key, fallback, where) {
+  const value = getNull(raw, key);
+  if (value === null) return fallback;
+  const found = strictInt(value);
+  if (found === null) throw shape(`${where}.${key} must be an integer`);
+  return found;
+}
+
 /** `isinstance(value, int)`, which a boolean satisfies: the integer, or `null`. */
 export function pyIntInstance(value) {
   if (typeof value === 'boolean') return value ? 1n : 0n;

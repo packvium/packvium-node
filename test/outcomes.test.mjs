@@ -252,3 +252,25 @@ test('events with big scores replay in recorded order', () => {
   assert.deepEqual(ids(ledger.eventsForDecision('d1')), ['e0', 'e1', 'e2']);
 });
 
+
+const scored = (score) => new OutcomeEvent({
+  eventId: 'e1', decisionId: 'd1', eventType: OutcomeEventType.ALTERNATIVE_CHOSEN,
+  payload: { alternative_index: 0, objective_score: score }, recordedAt: 1,
+});
+
+test('a NaN is refused at any depth and an infinity is a number', () => {
+  for (const score of [NaN, [1, NaN], { a: [NaN] }]) {
+    assert.throws(() => scored(score), { name: 'RangeError', message: "payload field 'objective_score' is not a number" });
+  }
+  assert.equal(scored(Infinity).payload.objective_score, Infinity);
+});
+
+test('nested values are copied, frozen and read like top-level numbers', () => {
+  const score = [-0, { deep: [2n] }];
+  const event = scored(score);
+  score.push(3);
+  score[1].deep.push(4);
+  const recorded = event.payload.objective_score;
+  assert.deepEqual(recorded, [0, { deep: [2] }]);
+  assert.ok(Object.isFrozen(recorded) && Object.isFrozen(recorded[1]) && Object.isFrozen(recorded[1].deep));
+});

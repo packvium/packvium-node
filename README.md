@@ -579,7 +579,7 @@ CodeMeta form.
 @software{packvium_node,
   author  = {{Packvium contributors}},
   title   = {Packvium for Node.js},
-  version = {1.14.0},
+  version = {1.14.1},
   license = {MIT},
   url     = {https://packvium.com}
 }

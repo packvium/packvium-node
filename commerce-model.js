@@ -21,6 +21,14 @@ export class CommerceInputError extends Error {
   }
 }
 
+/** A predicate asks for something its value cannot answer. */
+export class UnsupportedPredicateError extends Error {
+  constructor(message) {
+    super(message);
+    this.name = 'UnsupportedPredicateError';
+  }
+}
+
 /** Exact ceil(a * b / d) for non-negative inputs, in BigInt so nothing can wrap. */
 export function ceilMulDiv(a, b, d) {
   const divisor = BigInt(d);
@@ -189,7 +197,8 @@ function contains(haystack, needle) {
   if (haystack !== null && typeof haystack === 'object') {
     return typeof needle === 'string' && Object.hasOwn(haystack, needle);
   }
-  return false;
+  // Asked only once the rule is reached. An answer here would let `not_in 5` allow anything.
+  throw new UnsupportedPredicateError('an in/not_in predicate needs a list, object or string value');
 }
 
 export function predicateMatches(predicate, context) {

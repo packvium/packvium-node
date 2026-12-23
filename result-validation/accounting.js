@@ -182,9 +182,18 @@ function checkPolicyCitation(unpacked, spec, context, invalid) {
     return;
   }
   const details = getNull(unpacked, 'details');
-  const cited = truthy(details) ? list(details, 'details').map((detail) => text(detail, 'details')).join(' ') : '';
-  const named = blocking.some((rule) => cited.includes(`${pyStr(at(rule, 'id'))}@${pyStr(at(rule, 'version'))}`));
-  if (!named) invalid(`cites ${strRepr(cited)}, which names no rule that actually blocks it`);
+  const cited = truthy(details) ? list(details, 'details').map((detail) => text(detail, 'details')) : [];
+  const named = cited.some((detail) => blocking.some((rule) => cites(detail, rule)));
+  if (!named) invalid(`cites ${strRepr(cited.join(' '))}, which names no rule that actually blocks it`);
+}
+
+/**
+ * Whether a `policy_rule` detail names this rule. The engines write `<id>@<version>: <why>`,
+ * and only the whole citation counts: `not-cold@1` and `cold@12` do not name `cold@1`.
+ */
+function cites(detail, rule) {
+  const citation = `${pyStr(at(rule, 'id'))}@${pyStr(at(rule, 'version'))}`;
+  return detail === citation || detail.startsWith(`${citation}:`);
 }
 
 function wellFormedObservation(observation) {

@@ -1,7 +1,7 @@
 import { canonicalIdentifier, jsonInteger, jsonSpelling } from './canonical-json.js';
 import { appendContactBox, buildContactGraph, contactsAbove, contactsBelow } from './contact-graph.js';
 import { CommerceInputError, compareCodePoints } from './commerce-model.js';
-import { parsePolicy, policyRejection, provesUnplaceable, tagOccurrences } from './policy.js';
+import { PolicyError, parsePolicy, policyRejection, provesUnplaceable, tagOccurrences } from './policy.js';
 import { InvalidRequestError, ORIENTATION_TABLE, ROTATIONS, checkRequest, hullItemTypes, itemRotations, pointer, refuseOrientation } from './request-errors.js';
 import { fabricate, solvingEnvelopes } from './made-to-measure.js';
 import { achievedDimensions, billedDimensions, centringOffset, deckAlone, deckContactArea, deckSlab, declaredInner, movedPlacements, solvingFrame } from './pallet-overhang.js';
@@ -873,6 +873,13 @@ const BOUND_ORDERS=new Map([['default',[0,1,2,3,4]],['lowest_cost',[0,2,1,3,4]],
 /** The objectives whose own key is what a carrier bills, which needs the configuration's
  *  dimensional-weight divisor and units as well as the request. */
 const BILLED_OBJECTIVES=new Set(['shipping_cost','lowest_landed_cost']);
+/** Whether `score` meets `bound`, both in `objective`'s score order, on every position that
+ *  decides what is shipped and what it costs. Unused volume and stack height only rank
+ *  packings equal on the rest, and no search runs for those alone. At most five comparisons. */
+function attainsBeforeGeometry(objective,score,bound){
+  const order=BOUND_ORDERS.get(objective);
+  return bound.every((least,index)=>order[index]===3||order[index]===4||score[index]<=least)
+}
 /** The sum of the `count` smallest values of unsorted `[value, count]` runs, without sorting
  *  them: a max-heap holds only the runs the `count` smallest can still reach, and the run on
  *  top contributes just the part of it they need. The bound already paid for its only sorts
@@ -1059,8 +1066,10 @@ function requestBilling(req,unit,measures){
  *  declared ceiling, which withholds the bound and nothing else (OPTIMALITY-GAP.md § 1.5).
  *  `O(t log t + c log c)` for `t` item types and `c` container types, and
  *  `O(c b log t + c b log(c b))` more for `lowest_landed_cost`'s `b` brackets per type. */
-/** The inner size every solver packs: a pallet's widened frame, else the declared one. */
+/** The inner size every solver packs: a pallet's widened frame, a standing bag's
+ *  `W x H x L` one, else the declared one. */
 function solvingDimensions(raw,unit,measures){const declared=measures.sides(raw.inner_dimensions,unit),limit=raw.pallet_overhang_limit;
+  if(raw.deformable_boundary?.orientation==='standing')return standingFrame(declared);
   return limit==null?declared:solvingFrame(declared,measures.length(limit.length,unit),measures.length(limit.width,unit)).d}
 function requestBound(req,measures){
   const order=BOUND_ORDERS.get(req.configuration?.objective??'default');
@@ -1460,9 +1469,10 @@ function retirePointsInside(points,box){const x2=box.x+box.d[0],y2=box.y+box.d[1
     points[write++]=p}
   points.length=write}
 function pointsFrom(placement){const {x,y,z,ed,item}=placement;
-  return item.nesting==null
-    ?[[x+ed[0],y,z],[x,y+ed[1],z],[x,y,z+ed[2]]]
-    :[[x+ed[0],y,z],[x,y+ed[1],z],[x,y,z+ed[2]],[x,y,z+ed[2]-item.nesting]]}
+  const points=[[x+ed[0],y,z],[x,y+ed[1],z],[x,y,z+ed[2]]];
+  // An item turned on its side can be shorter than its nesting height: no point below the floor.
+  if(item.nesting!=null&&z+ed[2]>=item.nesting)points.push([x,y,z+ed[2]-item.nesting]);
+  return points}
 function centreOfMassOffsetPpm(container,placements,clearance=0){let total=0n,wx=0n,wy=0n;
   for(const p of placements){const w=BigInt(p.item.w);total+=w;wx+=w*BigInt(2*(p.x+clearance)+p.pd[0]);wy+=w*BigInt(2*(p.y+clearance)+p.pd[1])}
   if(total===0n)return 0;const length=BigInt(container.d[0]),width=BigInt(container.d[1]);
@@ -1685,7 +1695,17 @@ const compareWeights=(a,b)=>a<b?-1:a>b?1:0;
 function outWeight(v,u){const exact=typeof v==='bigint'?v:BigInt(v);return {ticks:exactTicks(exact),value:decimalString(exact,WT[u]),unit:u}}
 function exactTicks(exact){return exact<=MAX_SAFE_TICKS&&exact>=-MAX_SAFE_TICKS?Number(exact):exact}
 function proofForReason(reason,details=[]){const level=['no_compatible_container_dimensions','payload_exceeded','no_eligible_container','rotation_restricted','policy_rule'].includes(reason)?'proven':['time_limit','effort_limit'].includes(reason)?'unknown_due_to_limit':['no_feasible_placement','search_exhausted','exact_search_incomplete','insufficient_support'].includes(reason)?'observed':'inferred';return {level,observations:[{code:reason,count:1,details}]}}
-function catalogVersionsUsed(raw=[]){
+// A catalog reference is echoed in the result, so it has to be a number every engine holds. A
+// Number past 2^53 - 1 has already lost digits; a BigInt is exact up to the other engines' bound.
+const MAX_CATALOG_BIGINT=2n**63n-1n;
+function catalogInteger(value,minimum,where){
+  if(!(typeof value==='bigint'||Number.isInteger(value))||value<minimum)throw new TypeError(`${where} must be >= ${minimum}`);
+  const most=typeof value==='bigint'?MAX_CATALOG_BIGINT:Number.MAX_SAFE_INTEGER;
+  if(value>most)throw new TypeError(`${where} must be <= ${most}`);
+  return value<=Number.MAX_SAFE_INTEGER?Number(value)||0:value;
+}
+function catalogVersionsUsed(declared){
+  const raw=declared??[];
   if(!Array.isArray(raw))throw new TypeError('catalog_versions_used must be an array');
   const required=['catalog_id','effective_at','resolved_at','version'],seen=new Set();
   return raw.map((reference,index)=>{
@@ -1693,8 +1713,9 @@ function catalogVersionsUsed(raw=[]){
     if(typeof reference.catalog_id!=='string'||reference.catalog_id.length===0)throw new TypeError(`catalog_versions_used[${index}].catalog_id must be non-empty`);
     if(seen.has(reference.catalog_id))throw new TypeError(`catalog_versions_used contains ambiguous duplicate ${JSON.stringify(reference.catalog_id)}`);
     seen.add(reference.catalog_id);
-    for(const [field,minimum] of [['version',1],['effective_at',0],['resolved_at',0]])if(!Number.isInteger(reference[field])||reference[field]<minimum)throw new TypeError(`catalog_versions_used[${index}].${field} must be >= ${minimum}`);
-    return {...reference};
+    const admitted={...reference};
+    for(const [field,minimum] of [['version',1],['effective_at',0],['resolved_at',0]])admitted[field]=catalogInteger(reference[field],minimum,`catalog_versions_used[${index}].${field}`);
+    return admitted;
   });
 }
 export const REASON_MESSAGES=Object.freeze({
@@ -2663,14 +2684,16 @@ function compactGridResult(req,{measures,u,ou,ow,clear,objective,dimensionalWeig
           // One item type, so the most pieces is also the most volume and the lattice needs
           // no second search; only the vector it reports differs.
           :objective==='maximum_volume'?[unpackedVolumePpm(BigInt(remaining)*volume(itemDimensions),BigInt(quantity)*volume(itemDimensions)),defaultScore[0],defaultScore[1],defaultScore[2],defaultScore[3]]:defaultScore;
-  return {status:complete?'feasible':timeLimitReached?'time_limit':'best_found',feasibility:{code:complete?'feasible':'unknown'},termination,
+  const result={status:complete?'feasible':timeLimitReached?'time_limit':'best_found',feasibility:{code:complete?'feasible':'unknown'},termination,
     optimality:{code:complete?'not_proven':'best_found'},complete,objective,
     algorithm:{profile:req.configuration?.solver_profile??'balanced',solver:solverName,duration_ms:0,seed:req.configuration?.seed??42,
       time_limit_reached:timeLimitReached,effort_limit_reached:effortLimitReached,candidates_evaluated:metrics.feasible_candidates,
       placements_attempted:metrics.orientations_considered,metrics},
     summary:{container_count:containers.length,packed_item_count:quantity-remaining,unpacked_item_count:remaining},
     score,containers,unpacked_items:unpacked,catalog_versions_used:catalogVersionsUsed(req.catalog_versions_used),
-    warnings:['JavaScript fallback is active; build the Rust addon for the native portfolio'],alternatives:[]}
+    warnings:['JavaScript fallback is active; build the Rust addon for the native portfolio'],alternatives:[]};
+  // Tells the outermost frame the answer is closed-form lattices alone; never serialized.
+  return Object.defineProperty(result,'lattice',{value:true})
 }
 
 // Fisher-Yates driven by a 32-bit xorshift, so a start's ordering is a pure function of
@@ -2729,6 +2752,10 @@ function portfolioStarts(runs,winnerIndex,globalDeadlineReached){
 // -- the bound `quality` gives it through `container_plan_node_limit`, which the others
 // leave at one: too few for the enumeration to reach its first block.
 const BLOCK_START_NODE_LIMIT=100000;
+// The most `items x containers` a block start after a complete lattice may scan: every
+// container a start opens walks the items still left, so 10,000 items at six a box cost
+// seconds there.
+const BLOCK_START_SCAN_LIMIT=2000000;
 // Lattice nodes between two clock reads of the block enumeration.
 const BLOCK_CLOCK_PERIOD=64;
 // Leading blocks the `quality` block lookahead completes in each round, and its
@@ -2896,7 +2923,7 @@ export function packFallback(req,clock=monotonicNow,solverAlias=null,startIndex=
   // the bound never depends on which start won or how much of the deadline was left
   // (OPTIMALITY-GAP.md F3).
   const bound=requestBound(req,measures);
-  const result=solveChecked(req,clock,solverAlias,startIndex,sharedDeadline,measures);
+  const result=solveChecked(req,clock,solverAlias,startIndex,sharedDeadline,measures,bound);
   warnUnsupportedPlacements(result,req.configuration?.minimum_support_ratio??0);
   validateResultGroups(result,req.items);
   stateOptimality(result,bound);
@@ -3003,18 +3030,20 @@ export function checkRequestShape(req){
 export function checkFixedPlacementShapes(req){
   requireFixedPlacementShapes(req.fixed_placements,req.units?.length??'mm',hullItemTypes(req.items));
 }
-function solveChecked(req,clock,solverAlias,startIndex,sharedDeadline,measures){
-  const phase={solving:false};
+function solveChecked(req,clock,solverAlias,startIndex,sharedDeadline,measures,bound){
+  const phase={solving:false,bound};
   try{return solveFrame(req,clock,solverAlias,startIndex,sharedDeadline,measures,phase)}
   catch(error){throw phase.solving?error:asRequestError(error)}
 }
 function asRequestError(error){
-  if(!(error instanceof Error)||'code' in error||error instanceof CommerceInputError)return error;
+  // A policy the request declares is part of the request, though `PolicyError` has its own code.
+  if(!(error instanceof PolicyError)&&(!(error instanceof Error)||'code' in error||error instanceof CommerceInputError))return error;
   return new InvalidRequestError('invalid_value','',error.message)
 }
 // One frame of the solve: the outermost call, a portfolio member or one start of a multi-start
 // run. Every frame reads the request into its model before it searches; `phase` is shared by
-// all frames of one call and flips when the first search begins. `addedBlockStart` marks the
+// all frames of one call, its `solving` flips when the first search begins, and its `bound` is
+// the request's lower bound or null. `addedBlockStart` marks the
 // frame as the block start `fast` and `balanced` add to their own; such a frame answers
 // null, before it searches, for a request the lattice cannot express in full. `startOrder`
 // is a multi-start run's say over one start's ordering: with `seen`, the start answers null
@@ -3058,12 +3087,22 @@ const deadline=sharedDeadline??new Deadline(req.configuration?.time_limit_ms??10
 // back sentinel and all, so a portfolio sibling with a priceable answer is not aborted
 // by one run's refusal. Idempotent: the quality re-entry finalizes inside its callee.
 const profile=req.configuration?.solver_profile??'balanced';
+const stagedPlans=profile==='quality'&&(req.configuration?.container_plan_beam_width??16)>1;
 // Single-type blocks fill a carton load in milliseconds where a per-item search spends its
 // whole budget, so the low-latency profiles run them as one more start and let the score
 // decide. It runs last, so a restart budget drops it before any of the profile's own
-// starts; one item type is the uniform lattice's case, which is exact there.
-const addsBlockStart=solverAlias===null&&startIndex===null&&requestedSolvers.length===0&&(profile==='fast'||profile==='balanced')
-  &&restartLimit>multiStartOrders&&new Set((req.items??[]).map(item=>item.id)).size>1;
+// starts. One item type gets it under `exact_small` too: a single lattice per container is
+// not always the densest packing, and the strip it leaves can hold turned copies.
+const itemTypes=(req.items??[]).length;
+const addsBlockStart=solverAlias===null&&startIndex===null&&requestedSolvers.length===0
+  &&(profile==='fast'||profile==='balanced'||profile==='exact_small'&&itemTypes===1)
+  &&restartLimit>multiStartOrders&&itemTypes>0;
+// A complete lattice ends the search where it attains the request's bound; without a bound
+// nothing is proven. It also ends where the block start would scan past
+// `BLOCK_START_SCAN_LIMIT`, which settles the time and not the question.
+const latticeSettles=answer=>answer.lattice===true&&answer.complete
+  &&(answer.summary.packed_item_count*answer.summary.container_count>BLOCK_START_SCAN_LIMIT
+    ||phase.bound!==null&&attainsBeforeGeometry(answer.objective,answer.score,phase.bound));
 // The start is there to improve an answer, not to replace an equal one: a lattice knows
 // nothing of the ordering the profile's own starts honour, so on a tie or worse its
 // packing is dropped and only the record that it ran is kept. A start
@@ -3083,7 +3122,7 @@ const withAddedBlockStart=own=>{
 };
 const finalizeOutermost=answer=>{
   if(solverAlias!==null||startIndex!==null)return answer;
-  const result=addsBlockStart?withAddedBlockStart(answer):answer;
+  const result=addsBlockStart&&!latticeSettles(answer)?withAddedBlockStart(answer):answer;
   if(result.unpriceableDetail!=null)throw unpriceableRefusal(result.unpriceableDetail);
   // Belt and braces behind the portfolio branch's own filter: a sentinel-scored run
   // must never leave the outermost frame by any route.
@@ -3104,10 +3143,17 @@ if(solverAlias===null&&requestedSolvers.length){
     if(count<1)break;
     plans.push({name,count});remainingStarts-=count;
   }
+  // A staged search adds a refinement to a plan's orderings. It is a solver run like any other,
+  // so it gets only what the orderings of every plan leave of the restart budget.
+  if(effort?.max_restarts!=null&&stagedPlans)for(const plan of plans){
+    plan.restarts=plan.count;
+    if(plan.count>1&&remainingStarts>0){plan.restarts++;remainingStarts--}
+  }
   const runs=[];
   for(const plan of plans){
     if(runs.length&&deadline.expired())break;
-    const childRequest={...req,configuration:{...(req.configuration??{}),solvers:[],multi_start_orders:plan.count}};
+    const childRequest={...req,configuration:{...(req.configuration??{}),solvers:[],multi_start_orders:plan.count,
+      ...(plan.restarts===undefined?{}:{effort_budget:{...effort,max_restarts:plan.restarts}})}};
     runs.push(solveFrame(childRequest,clock,plan.name,null,deadline,measures,phase));
   }
   let winnerIndex=0;for(let index=1;index<runs.length;index++)if(compareScore(runs[index].score,runs[winnerIndex].score)<0)winnerIndex=index;
@@ -3128,7 +3174,7 @@ if(solverAlias===null&&requestedSolvers.length){
 // score wins, which is what `termination.starts` has always claimed to describe.
 if(startIndex===null&&multiStartOrders>1){
   const plannedStarts=Math.min(multiStartOrders,restartLimit),runs=[],labels=[],ownStarts=[],seen=new Set();
-  const stagedPlanSearch=profile==='quality'&&(req.configuration?.container_plan_beam_width??16)>1;
+  const stagedPlanSearch=stagedPlans;
   const child=stagedPlanSearch?{...req,configuration:{...(req.configuration??{}),max_candidates_per_item:1,container_plan_beam_width:1,container_plan_node_limit:1}}:req;
   const runStart=(request,index,startOrder,label)=>{
     const run=solveFrame(request,clock,solverAlias,index,deadline,measures,phase,false,startOrder);
@@ -3150,12 +3196,12 @@ if(startIndex===null&&multiStartOrders>1){
   // then the earlier start), as Python, PHP and Rust do; starts 0 and 1 used to be
   // refined whatever they scored, so a full-width beam could start from the weakest order.
   let refined=0;
-  if(stagedPlanSearch&&runs.length&&!deadline.expired()){
+  if(stagedPlanSearch&&runs.length&&runs.length<restartLimit&&!deadline.expired()){
     let best=0;for(let index=1;index<runs.length;index++)if(compareScore(runs[index].score,runs[best].score)<0)best=index;
     runStart(req,labels[best].index,null,{index:plannedStarts,swapAt:null});refined=1;
   }
   // Last, so a freed start never takes time or effort from one the profile always ran.
-  const neighbours=neighbourStarts(ownStarts,seen,freed,plannedStarts);
+  const neighbours=neighbourStarts(ownStarts,seen,Math.min(freed,restartLimit-runs.length),plannedStarts);
   let neighboursRun=0;
   for(const {index,swapAt} of neighbours){if(deadline.expired())break;runStart(child,index,{seen:null,swapAt,sequence:null,swappable:[]},{index,swapAt});neighboursRun++}
   // One more start on the first order, ranked by the reference key, after every own
@@ -3174,7 +3220,7 @@ if(startIndex===null&&multiStartOrders>1){
     global_deadline_reached:run.termination.starts[0].global_deadline_reached||globalDeadlineReached,
   }));
   for(let index=reached;index<plannedStarts;index++)starts.push(unstartedRecord(solverAlias,index,globalDeadlineReached));
-  if(stagedPlanSearch&&refined===0)starts.push(unstartedRecord(solverAlias,plannedStarts,globalDeadlineReached));
+  if(stagedPlanSearch&&refined===0&&runs.length<restartLimit)starts.push(unstartedRecord(solverAlias,plannedStarts,globalDeadlineReached));
   for(const {index,swapAt} of neighbours.slice(neighboursRun))starts.push(unstartedRecord(solverAlias,index,globalDeadlineReached,swapAt));
   if(residualStart&&!residualRan)starts.push(unstartedRecord(solverAlias,0,globalDeadlineReached,null,true));
   winner.termination=aggregateTermination(starts);
@@ -3269,7 +3315,7 @@ const policyRules=parsePolicy(req.policy);
 // container plans and keeps the cheaper; this path commits to one by capacity, so it stands down.
 const pricesDiffer=objective==='lowest_cost'&&new Set((req.containers??[]).map(c=>c.cost_minor??0)).size>1;
 const compact=(policyRules.length||objective==='lowest_landed_cost'||pricesDiffer)?null:compactGridResult(req,{measures,u,ou,ow,clear,objective,dimensionalWeight,solverAlias,metrics,effortStops,effortStopped:()=>effortStopped,effortRemaining,deadline});
-if(compact!==null)return compact;
+if(compact!==null)return finalizeOutermost(compact);
 const items=[];for(const raw of req.items){const d=measures.sides(raw.dimensions,u),w=measures.weight(raw.weight??0),rots=itemRotations(raw),nesting=raw.nesting_height==null?null:measures.length(raw.nesting_height,u),accepts=acceptedStackingGroups(raw);
   const maxTop=raw.max_top_load==null?null:measures.weight(raw.max_top_load);
   // The ordering keys below are functions of the item alone, computed once per type here
@@ -3867,10 +3913,11 @@ const packExactIntoTemplate=(tmpl,itemsRemaining)=>{
 // O(B*S*T*R*X*Y) time and O(S+n) space; the shared deadline/effort counters and
 // containerPlanNodeLimit bound it exactly as in Python, PHP and Rust. Outside `quality`,
 // whether named in `solvers` or added to `fast` and `balanced`, it carries its own node
-// bound, and `fast`'s added start, being latency-bound, runs only the one
-// enumeration its objective ranks by.
+// bound. The added start runs only the one enumeration its objective ranks by under
+// `fast`, which is latency-bound, and for one item type, where the most pieces are also the
+// most volume.
 const blockNodeLimit=qualityProfile?containerPlanNodeLimit:BLOCK_START_NODE_LIMIT;
-const blockModes=addedBlockStart&&profile==='fast'?[byVolume]:[false,true];
+const blockModes=addedBlockStart&&(profile==='fast'||itemTypes===1)?[byVolume]:[false,true];
 // A block set on a smaller one overhangs it, so a request that asks for support is left
 // to the per-item search.
 const homogeneousBlocksSupported=()=>policyRules.length===0&&globalSupportRatio===0&&templates.every(t=>!t.obs.length&&t.axleSpec==null
@@ -4111,6 +4158,7 @@ for(const group of fixedGroups){const seeded={...group.tmpl,fixed:group.placemen
   inventory.set(seeded.id,inventory.get(seeded.id)-1);seq++;
   packed.push({...(trial===null?seedState(seeded).state:trial.state),seq});
   if(trial!==null)remaining.splice(0,remaining.length,...trial.next)}
+let cutFlags=null;
 if(containerPlanBeamWidth>1&&solverAlias!=='exact_small'){
   const initial={packed:packed.slice(),remaining:remaining.slice(),inventory:new Map(inventory),seq};let beam=fixedReached?[]:[initial],incumbent=initial,planNodes=0;
   // A beam wider than its node budget used to stop after trying the first
@@ -4137,7 +4185,8 @@ if(containerPlanBeamWidth>1&&solverAlias!=='exact_small'){
 // twice, ranking rounds by pieces seated and then by projected cost, and the cheaper kept
 //: on 73 conformance requests each rule lost to the other somewhere, so keeping the
 // better is never worse. That doubles container planning for this objective only, O(r * c)
-// trials each. A second plan the limit stopped is dropped with the flags it raised.
+// trials each. A limit that stops the second plan leaves the first one standing and marks the
+// start as cut: with more budget the second might have cost less, and only that flag says so.
 const greedyPlan=(projectedCost)=>{const packed_=packed.slice(),remaining_=remaining.slice(),inventory_=new Map(inventory);let seq_=seq;
 while(remaining_.length&&packed_.length<maxContainers&&!fixedReached){
   if(deadline.expired()){timeLimitReached=true;break}
@@ -4168,9 +4217,11 @@ let plan=greedyPlan(false);
 // is made to measure, nor when this plan already costs no more than the cheapest type. O(c + p).
 const costs=new Set(templates.map(c=>c.cost_minor??0)),cheapest=Math.min(...costs);
 const canBeat=(costs.size>1||templates.some(c=>c.machine!=null))&&plan.packed.reduce((sum,c)=>sum+BigInt(c.tmpl.cost_minor??0),0n)>BigInt(cheapest);
-if(objective==='lowest_cost'&&!plan.reached&&!deadline.expired()&&canBeat){
-  const flags=[timeLimitReached,effortStopped],projected=greedyPlan(true);
-  if(!projected.reached&&compareScore(planScore(projected),planScore(plan))<0)plan=projected;else[timeLimitReached,effortStopped]=flags}
+if(objective==='lowest_cost'&&!plan.reached&&canBeat){
+  const projected=greedyPlan(true);
+  // The first plan ran to its end, so both flags were clear before the second one.
+  if(projected.reached){cutFlags=[timeLimitReached,effortStopped];timeLimitReached=effortStopped=false}
+  else if(compareScore(planScore(projected),planScore(plan))<0)plan=projected}
 packed.splice(0,packed.length,...plan.packed);remaining.splice(0,remaining.length,...plan.remaining);seq=plan.seq;
 for(const [id,count] of plan.inventory)inventory.set(id,count);
 }
@@ -4219,6 +4270,8 @@ const unpacked=remaining.map(i=>{
   const reason=!fitsAnyRotation?'no_compatible_container_dimensions':!dimensionFit?'rotation_restricted':!weightFit?'payload_exceeded':!eligibleFit?'no_eligible_container':cited!==null?'policy_rule':timeLimitReached?'time_limit':effortStopped?'effort_limit':i.group!==null?'group_cannot_fit_together':supportIsTheBlocker(i)?'insufficient_support':limitReason(i,templates,openedByType,maxContainers,clear)??'no_feasible_placement',details=reason==='policy_rule'?[cited]:[];
   return {item_id:i.id,item_type:i.raw.id,reason,details,proof:proofForReason(reason,details)}
 });
+// Raised only now: the reasons above describe the plan that is kept, which ran to its end.
+if(cutFlags!==null)[timeLimitReached,effortStopped]=cutFlags;
 // Canonical objective vector — see docs/OBJECTIVE.md. Five lexicographic keys,
 // ascending, lower is better. Ratios are floored per container in BigInt at
 // parts-per-million scale so Python, PHP, Rust and this fallback agree exactly.

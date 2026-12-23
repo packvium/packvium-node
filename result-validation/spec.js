@@ -6,6 +6,7 @@
 import { BOX_ROTATIONS, ROTATIONS, UPRIGHT_ROTATIONS, cuboid } from './geometry.js';
 import {
   PyDict, at, compareCodePoints, flag, field, getNull, getOr, hashKey, int, isDict, list, optInt, pyEq, pyInt, text, truthy,
+  wholeField,
 } from './json.js';
 import { ratioPpm } from './num.js';
 import { contract, shape } from './outcome.js';
@@ -97,19 +98,19 @@ function parseItem(raw, unit, index) {
     id: text(at(raw, 'id'), 'an item id'),
     dimensions: dimensions(at(raw, 'dimensions'), unit),
     weight: weightTicks(field(raw, 'weight', 0)),
-    quantity: field(raw, 'quantity', 1),
+    quantity: wholeField(raw, 'quantity', 1n, owner),
     stackable,
     mustBeOnFloor,
     maxTopLoad: optional(raw, 'max_top_load', weightTicks),
     minimumSupportRatio: ratioOf(field(raw, 'minimum_support_ratio', 0)),
     tags: tagSet(field(raw, 'tags', []), 'tags'),
     eligibleContainerTags: tagSet(field(raw, 'eligible_container_tags', []), 'eligible_container_tags'),
-    maxStackedItems: optInt(getNull(raw, 'max_stacked_items'), 'max_stacked_items'),
+    maxStackedItems: wholeField(raw, 'max_stacked_items', null, owner),
     groundContactRule: getNull(raw, 'ground_contact_rule'),
     nestingHeight: optional(raw, 'nesting_height', (value) => toTicks(value, unit, LENGTH)),
     incompatibleTags: tagSet(field(raw, 'incompatible_tags', []), 'incompatible_tags'),
-    stopIndex: optInt(getNull(raw, 'stop_index'), 'stop_index'),
-    value: getNull(raw, 'value'),
+    stopIndex: wholeField(raw, 'stop_index', null, owner),
+    value: wholeField(raw, 'value', null, owner),
     shapeType: getOr(raw, 'shape_type', 'rigid_cuboid'),
     hullVertices: optional(raw, 'hull_vertices', (value) => hullVertices(value, unit)),
     // The solvers' ratio rule, applied once: floor(ratio * 1000000 + 0.5) on the double.
@@ -227,10 +228,10 @@ function parseContainer(raw, unit) {
     inner,
     accessDirections: accessDirections(raw),
     outer: optional(raw, 'outer_dimensions', (value) => dimensions(value, unit)),
-    costMinor: int(field(raw, 'cost_minor', 0), 'cost_minor'),
+    costMinor: wholeField(raw, 'cost_minor', 0n, 'container'),
     maxPayload: optional(raw, 'max_payload', weightTicks),
-    maxItems: optInt(getNull(raw, 'max_items'), 'max_items'),
-    quantity: optInt(getNull(raw, 'quantity'), 'quantity'),
+    maxItems: wholeField(raw, 'max_items', null, 'container'),
+    quantity: wholeField(raw, 'quantity', null, 'container'),
     obstacles: obstacles(raw, unit),
     tags: tagSet(field(raw, 'tags', []), 'tags'),
     tagLimits: tagLimits(raw),

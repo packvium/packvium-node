@@ -6,6 +6,7 @@
 import { billedSize } from './container.js';
 import {
   PyDict, at, compareCodePoints, field, getNull, getOr, has, hashKey, int, list, pyCmp, pyEq, pyInt, sortPy, text, truthy,
+  wholeField,
 } from './json.js';
 import { ceilDiv, floorDiv, max } from './num.js';
 import { contract, issue, shape } from './outcome.js';
@@ -189,7 +190,7 @@ export function checkGroups(request, result, issues) {
   const expected = new PyDict();
   for (const raw of rawItems) {
     const group = getNull(raw, 'group');
-    if (group !== null) expected.set(group, (expected.get(group) ?? 0n) + int(field(raw, 'quantity', 1), 'quantity'));
+    if (group !== null) expected.set(group, (expected.get(group) ?? 0n) + wholeField(raw, 'quantity', 1n, 'item'));
   }
   for (const group of sortPy(located.keys())) {
     const places = located.get(group).keys();

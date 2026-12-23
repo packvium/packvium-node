@@ -252,6 +252,10 @@ function requireMeasureObject(value, field, kind, unit) {
   if (!knownUnit(stated, kind)) {
     throw new InvalidRequestError('invalid_unit', field, `has an unknown unit ${jsonSpelling(stated)}`);
   }
+  // The parser coerces, so `[1]` would be read as 1.
+  if (!['number', 'string', 'bigint'].includes(typeof value.value)) {
+    throw new InvalidRequestError('wrong_type', field, 'must be a measure');
+  }
 }
 
 /**
@@ -351,6 +355,24 @@ export function checkRequest(data, measures) {
   requireTotalMoney(items, containers, lengthTicks);
   requireTotalItemUnits(items);
   requireTotalBilledWeight(request.configuration, items, containers, measures, lengthTicks);
+  requireModel(items, containers, lengthTicks);
+}
+
+/**
+ * What no schema rule names and an engine's model still refuses, as `invalid_value` with no
+ * field: an empty id, an outer size below the inner one, an empty list. O(items + containers).
+ */
+function requireModel(items, containers, lengthTicks) {
+  const refuse = (detail) => { throw new InvalidRequestError('invalid_value', '', detail); };
+  if (items.some((item) => item.id === '')) refuse('item id is required');
+  for (const { id, inner_dimensions: inner, outer_dimensions: outer } of containers) {
+    if (id === '') refuse('container id is required');
+    if (outer != null && SIDES.some((side) => lengthTicks(inner[side]) > lengthTicks(outer[side]))) {
+      refuse('outer dimensions cannot be smaller than inner dimensions');
+    }
+  }
+  if (items.length === 0) refuse('at least one item is required');
+  if (containers.length === 0) refuse('at least one container is required');
 }
 
 /** The objectives whose score bills a container at its dimensional weight. */
@@ -583,6 +605,31 @@ function checkContainer(raw, where, length, weight, lengthTicks, currency) {
   optional(container, 'deformable_boundary', where, (v, f) => deformableBoundary(container, v, f, where, length, inner));
   optional(container, 'made_to_measure', where, (v, f) => madeToMeasure(container, v, f, where, { length, weight, lengthTicks }));
   optional(container, 'pallet_overhang_limit', where, (v, f) => palletOverhangLimit(container, v, f, length, lengthTicks));
+  optional(container, 'axles', where, (v, f) => axles(v, f, { length, weight, lengthTicks }, inner[0]));
+}
+
+/**
+ * The front and the rear axle, in that order, on the container's own length. Run last of the
+ * container fields, so an existing error always wins. O(1).
+ */
+function axles(raw, field, { length, weight, lengthTicks }, innerLength) {
+  const entries = requireList(raw, field);
+  if (entries.length !== 2) {
+    throw new InvalidRequestError('invalid_value', field, 'must list exactly the front and the rear axle');
+  }
+  entries.forEach((entry, index) => {
+    const at = field + pointer(index);
+    const axle = requireObject(entry, at);
+    length(required(axle, 'position', at), at + pointer('position'));
+    optional(axle, 'max_load', at, weight);
+  });
+  const [front, rear] = entries.map((axle) => lengthTicks(axle.position));
+  if (front >= rear) {
+    throw new InvalidRequestError('invalid_value', field, 'must place the front axle nearer the origin than the rear axle');
+  }
+  if (rear > innerLength) {
+    throw new InvalidRequestError('invalid_value', field, 'must lie within inner_dimensions length');
+  }
 }
 
 /** The two axes `pallet_overhang_limit` requires, in the order they are checked. */

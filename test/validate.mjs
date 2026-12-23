@@ -361,6 +361,12 @@ export function validate(request, result) {
   const groupHomes = new Map();
   const latticeSequences = new Map();
 
+  const containerIds = new Set();
+  for (const { id } of result.containers) {
+    if (containerIds.has(id)) issues.push('duplicate_container_id');
+    containerIds.add(id);
+  }
+
   for (const container of result.containers) {
     const template = containersById.get(container.container_type);
     if (!template) {

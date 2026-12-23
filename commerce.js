@@ -23,6 +23,7 @@ import {
   POLICY_OPERATORS,
   POLICY_SCOPES,
   decide,
+  UnsupportedPredicateError,
   effectiveVersion,
   isUnary,
   rateTariff,
@@ -574,13 +575,23 @@ export function evaluatePolicy(document, request) {
     const effective = [...loaded.policies.values()]
       .map((history) => effectiveVersion(history, asOf, (rule) => rule.version))
       .filter((rule) => rule !== null);
-    return ok('decision', decide(effective, scope, context));
+    return decision(effective, scope, context);
   }
   const resolved = resolvePins(loaded.policies, fields.rule_versions);
   if (resolved.rejection !== undefined) {
     return rejected(resolved.rejection.code, resolved.rejection.fields);
   }
-  return ok('decision', decide(resolved.rules, scope, context));
+  return decision(resolved.rules, scope, context);
+}
+
+/** A predicate the rules cannot answer is a fault of the document that declared it. */
+function decision(rules, scope, context) {
+  try {
+    return ok('decision', decide(rules, scope, context));
+  } catch (error) {
+    if (error instanceof UnsupportedPredicateError) fail('document.policy_rules', error.message);
+    throw error;
+  }
 }
 
 function resolvePins(policies, value) {

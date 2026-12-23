@@ -4,6 +4,26 @@ What changed in `@packvium/engine` on npm, release by release. The format follow
 [Keep a Changelog](https://keepachangelog.com/1.1.0/) and this project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.14.1]
+
+Fixes found in 1.14.0 and earlier code. No API change.
+
+### Fixed
+
+- Loads of one item type use fewer or cheaper boxes where a regular lattice leaves room.
+- A `lowest_cost` plan cut by a limit is reported as cut.
+- A nested item is no longer placed below the floor.
+- `validate` accepts the engine's own answer for a standing bag.
+- `effort_budget.max_restarts` is a limit again.
+
+### Changed
+
+- `validate` also reports `gross_weight_mismatch` and `duplicate_container_id`.
+- Axles that are not one front and one rear axle inside the container are refused.
+- An empty `items`, `containers` or `id`, and an outer size smaller than the inner one, are
+  refused.
+- Without WebAssembly a malformed request `policy` throws `InvalidRequestError`, not `PolicyError`.
+
 ## [1.14.0]
 
 Numeric guards, one reading of every request, and cheaper `lowest_cost` answers.

@@ -10,6 +10,7 @@ import test from 'node:test';
 
 import { FixedPlacementError, InvalidRequestError, packFallback, rebalanceWeight } from '../fallback.js';
 import { validate } from './validate.mjs';
+import { validateDocuments } from '../result-validation/index.js';
 
 const BAG = { deformable_boundary: { kind: 'flat_bag' } };
 const MM = 16000;
@@ -120,4 +121,19 @@ test('a weight rebalance never moves an item past a bag\'s girth', () => {
     const [a, b, c] = extentMm(container);
     assert.ok(a + c <= 240 && b + c <= 140, JSON.stringify(container.achieved_dimensions));
   }
+});
+
+test('the bound reads a standing bag in the frame it is packed in', () => {
+  // Declared 762 x 304.8 x 533.4 and packed 304.8 x 533.4 x 762: the bound on the stack height
+  // divides by the tallest frame, and the declared height gave a bound no packing can miss.
+  const pouch = {
+    id: 'pouch', inner_dimensions: { length: '762', width: '304.8', height: '533.4' },
+    deformable_boundary: { kind: 'gusseted_bag', bottom_gusset_depth: '101.6', orientation: 'standing' },
+  };
+  const document = request(
+    [{ id: 'box', quantity: 2, dimensions: { length: '127', width: '50.8', height: '76.2' } }],
+    [pouch, mailer('711.2', '508')],
+  );
+  const result = packFallback(document);
+  assert.deepEqual(validateDocuments(document, result), { issues: [] });
 });

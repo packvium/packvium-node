@@ -531,3 +531,40 @@ test('every golden result with its request builds an artifact every export can r
     }
     assert.ok(built >= 398, `built ${built}`);
   });
+
+test('a document missing a member its format requires is refused by name', () => {
+  const without = (steps) => {
+    const changed = JSON.parse(exportJson(artifactOf()));
+    const parent = steps.slice(0, -1).reduce((node, step) => node[step], changed);
+    delete parent[steps.at(-1)];
+    return changed;
+  };
+  for (const [run, steps] of [
+    [exportCsv, ['work_order']],
+    [exportCsv, ['work_order', 'containers', 0, 'lines', 0, 'placement']],
+    [exportCsv, ['plan', 'unplaced']],
+    [exportWorkOrderHtml, ['plan', 'facts', 'status']],
+    [exportWorkOrderHtml, ['provenance']],
+  ]) {
+    assert.throws(() => run(without(steps)), {
+      code: 'unknown_format',
+      message: new RegExp(`the document has no ${steps.at(-1)} where the format requires one`),
+    });
+  }
+});
+
+test('an object where the format requires a list is refused', () => {
+  const changed = JSON.parse(exportJson(artifactOf()));
+  changed.work_order.containers = { 0: changed.work_order.containers[0] };
+  for (const run of [exportCsv, exportWorkOrderHtml]) {
+    assert.throws(() => run(changed), {
+      code: 'unknown_format', message: /the document has an object where the format requires a list/,
+    });
+  }
+});
+
+test('an empty solver object is printed as no solver', () => {
+  const changed = JSON.parse(exportJson(artifactOf()));
+  changed.provenance.solver = {};
+  assert.match(exportWorkOrderHtml(changed), /<tr><td>Solver<\/td><td>&mdash;<\/td><\/tr>/);
+});
