@@ -22,7 +22,7 @@
 
 import { compareCodePoints } from './commerce-model.js';
 import { jsonSpelling } from './canonical-json.js';
-import { boxCost } from './made-to-measure.js';
+import { boxCost, boxTare } from './made-to-measure.js';
 
 export const SOLVER_PROFILES = Object.freeze(['fast', 'balanced', 'quality', 'exact_small']);
 export const OBJECTIVES = Object.freeze(['default', 'lowest_cost', 'shipping_cost', 'lowest_landed_cost', 'open_dimension_height', 'maximum_value', 'maximum_volume']);
@@ -288,14 +288,27 @@ function requireWeight(value, field, kind) {
 }
 
 /**
- * Every item's weight times its quantity, plus the heaviest tare, against `MAX_WEIGHT_TICKS`:
- * no container's gross weight can pass it. Each value was admitted above. O(items + containers).
+ * The most one container of this type can weigh empty, in ticks: its declared tare, and with a
+ * machine the board of its largest box as well. O(1).
  */
-function requireTotalWeight(items, containers, weights) {
+function heaviestTare(container, weights, lengthTicks) {
+  const ticks = (value) => (value == null ? 0n : BigInt(weights.parse(value, 'g')));
+  const declared = ticks(container.tare_weight);
+  return container.made_to_measure == null ? declared
+    : boxTare(ticks(container.made_to_measure.tare_per_square_metre), declared,
+      SIDES.map((side) => lengthTicks(container.inner_dimensions[side])));
+}
+
+/**
+ * Every item's weight times its quantity, plus the heaviest tare, against `MAX_WEIGHT_TICKS`:
+ * no container's gross weight can pass it. A made-to-measure container's tare is its largest
+ * box's. Each value was admitted above. O(items + containers).
+ */
+function requireTotalWeight(items, containers, weights, lengthTicks) {
   const ticks = (holder, name) => (holder[name] == null ? 0n : BigInt(weights.parse(holder[name], 'g')));
   const total = items.reduce((sum, item) => sum + ticks(item, 'weight') * BigInt(item.quantity ?? 1),
     containers.reduce((heaviest, container) => {
-      const tare = ticks(container, 'tare_weight');
+      const tare = heaviestTare(container, weights, lengthTicks);
       return tare > heaviest ? tare : heaviest;
     }, 0n));
   if (total > MAX_WEIGHT_TICKS) {
@@ -351,7 +364,7 @@ export function checkRequest(data, measures) {
   const containers = requiredList(request, 'containers', '');
   containers.forEach((raw, index) => checkContainer(raw, pointer('containers', index), length, weight, lengthTicks, currency));
   requireUniqueIds(containers, 'containers');
-  requireTotalWeight(items, containers, measures.weight);
+  requireTotalWeight(items, containers, measures.weight, lengthTicks);
   requireTotalMoney(items, containers, lengthTicks);
   requireTotalItemUnits(items);
   requireTotalBilledWeight(request.configuration, items, containers, measures, lengthTicks);
@@ -408,7 +421,7 @@ function requireTotalBilledWeight(configuration, items, containers, measures, le
     const frame = [inner[0] + 2n * overhang[0], inner[1] + 2n * overhang[1], inner[2]];
     const outer = container.outer_dimensions == null ? null : sides(container.outer_dimensions);
     const box = outer == null ? frame : frame.map((side, axis) => (outer[axis] > side ? outer[axis] : side));
-    const billed = (box[0] * box[1] * box[2] * perWeight) / denominator + ticks(container, 'tare_weight');
+    const billed = (box[0] * box[1] * box[2] * perWeight) / denominator + heaviestTare(container, measures.weight, lengthTicks);
     return { quantity: container.quantity == null ? null : BigInt(container.quantity), billed };
   });
   stock.sort((left, right) => (right.billed > left.billed ? 1 : right.billed < left.billed ? -1 : 0));

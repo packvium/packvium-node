@@ -11,7 +11,7 @@ assert.equal(rawSource.split(parserNeedle).length-1,1,'scalar instrumentation mu
 const source=rawSource.replace(/from '(\.\/[^']+)'/g,
   (_,specifier)=>`from '${new URL(specifier,sourceUrl).href}'`)
   .replace(parserNeedle,parserNeedle+'globalThis.__requestMeasureParses++;');
-const {packFallback}=await import(`data:text/javascript;base64,${Buffer.from(source).toString('base64')}`);
+const {packFallback,lengthTicks}=await import(`data:text/javascript;base64,${Buffer.from(source).toString('base64')}`);
 
 test('made-to-measure input parsing does not grow with portfolio starts',()=>{
   // Keep the package test independent of the workspace conformance tree.
@@ -51,5 +51,19 @@ test('each unit is worth its definition in ticks', () => {
     const answer = packFallback({ items: [{ id: 'a', weight: { value: '1', unit }, dimensions: { length: '1', width: '1', height: '1' } }],
       containers: [{ id: 'c', inner_dimensions: { length: '10', width: '10', height: '10' } }] });
     assert.equal(Number(answer.containers[0].payload_weight.ticks), ticks, unit);
+  }
+});
+
+test(': a fraction with long sides is read as its value, up to 4300 digits a side', () => {
+  const zeros = (digits, count) => digits + '0'.repeat(count);
+  for (const [text, ticks] of [
+    [`${zeros('2', 63)}/${zeros('1', 63)}`, 32000], [`${zeros('5', 64)}/${zeros('1', 64)}`, 80000],
+    [`${zeros('2', 70)}/${zeros('1', 70)}`, 32000], [`${zeros('5', 64)}/${zeros('1', 60)} ticks`, 50000],
+    [`${zeros('9', 59)}/${zeros('9', 64)}`, 0], [`1 ${zeros('1', 70)}/${zeros('2', 70)}`, 24000],
+    [`${zeros('15', 70)}/${zeros('1', 71)} ticks`, 2], [`${zeros('2', 4299)}/${zeros('1', 4299)}`, 32000],
+    [`1/${zeros('1', 5000)}`, 0], [`0/${zeros('1', 5000)}`, 0],
+  ]) assert.equal(lengthTicks(text, 'mm'), ticks);
+  for (const whole of ['', '1 ']) {
+    assert.throws(() => lengthTicks(`${whole}${zeros('1', 4300)}/${zeros('2', 4300)}`, 'mm'), RangeError);
   }
 });

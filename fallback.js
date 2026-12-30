@@ -428,12 +428,20 @@ const ASCII_SPACE='[ \\t\\n\\r\\f\\v]',ASCII_TRIM=/^[ \t\n\r\f\v]+|[ \t\n\r\f\v]
 const MIXED_MEASURE=new RegExp(`^([+-]?[0-9]+)${ASCII_SPACE}+([0-9]+)${ASCII_SPACE}*/${ASCII_SPACE}*([0-9]+)$`),FRACTION_MEASURE=new RegExp(`^([+-]?[0-9]+)${ASCII_SPACE}*/${ASCII_SPACE}*([0-9]+)$`),DECIMAL_MEASURE=/^([+-]?)([0-9]+)(?:\.([0-9]+))?$/;
 const LENGTH_SUFFIX=new RegExp(`^([^\\n]+?)${ASCII_SPACE}*(inches|ticks|inch|tick|mm|cm|ft|in|m)$`,'i');
 const WEIGHT_SUFFIX=new RegExp(`^([^\\n]+?)${ASCII_SPACE}*(ticks|tick|lbs|mg|kg|oz|lb|g)$`,'i');
+// A fraction's sides, whose quotient is the value's own. Past 64 digits, sides whose lengths differ by more than 40 digits name a value past every maximum, or one that rounds to no tick, in every unit; closer ones are read exactly up to 4300 digits a side, the most Python's `int` converts.
+const SATURATED=10n**64n;
+function fractionSides(numerator,denominator){
+  const top=numerator.replace(/^0+/,''),bottom=denominator.replace(/^0+/,''),gap=top.length-bottom.length,longer=Math.max(top.length,bottom.length);
+  if(top!==''&&bottom!==''&&longer>64){
+    if(Math.abs(gap)>40)return gap>0?[SATURATED,1n]:[1n,SATURATED];
+    if(longer>4300)throw new RangeError('a fraction has more than 4300 digits on a side')}
+  return [BigInt(top),BigInt(bottom)]}
 function rat(s){if(typeof s==='number'&&!Number.isInteger(s))throw new RangeError('a fractional number is not a measure');
   // A whole JSON number is read as its exact value: `String(1e21)` is `1e+21`, which no grammar reads.
   if(typeof s==='number')return [BigInt(s),1n];
   const text=String(s).replace(ASCII_TRIM,'').replace(/ /g,' '),mixed=MIXED_MEASURE.exec(text);
-  if(mixed){const d=BigInt(mixed[3]),whole=BigInt(mixed[1]),magnitude=(whole<0n?-whole:whole)*d+BigInt(mixed[2]);return [text.startsWith('-')?-magnitude:magnitude,d]}
-  const simple=FRACTION_MEASURE.exec(text);if(simple)return [BigInt(simple[1]),BigInt(simple[2])];
+  if(mixed){const [n,d]=fractionSides(mixed[2],mixed[3]),whole=BigInt(mixed[1]),magnitude=(whole<0n?-whole:whole)*d+n;return [text.startsWith('-')?-magnitude:magnitude,d]}
+  const simple=FRACTION_MEASURE.exec(text);if(simple){const [n,d]=fractionSides(simple[1].replace(/^[+-]/,''),simple[2]);return [text.startsWith('-')?-n:n,d]}
   const decimal=DECIMAL_MEASURE.exec(text);if(decimal===null)throw new RangeError(`invalid decimal or fraction: ${text}`);
   const places=decimal[3]??'';if(places.length>18)throw new RangeError('decimal has more fractional digits than a tick can distinguish');
   const scale=10n**BigInt(places.length),magnitude=BigInt(decimal[2])*scale+BigInt(places===''?'0':places);return [decimal[1]==='-'?-magnitude:magnitude,scale]}
@@ -3040,6 +3048,27 @@ function asRequestError(error){
   if(!(error instanceof PolicyError)&&(!(error instanceof Error)||'code' in error||error instanceof CommerceInputError))return error;
   return new InvalidRequestError('invalid_value','',error.message)
 }
+// The container types the finishing step tries for `units` in one round: the cheapest that could
+// hold them all by size, volume and weight, then the roomiest that could; where none could, the
+// roomiest that hold any unit. For u units, b opened boxes, T types and d distinct items,
+// expected O(u + b + T log(T+1) + T*d) with bounded eligibility checks.
+const FINISHING_TYPES=8;
+function finishingTypes(units,packed,templates,clear){
+  const distinct=[...new Map(units.map(unit=>[unit.raw,unit])).values()],opened=new Map();
+  for(const state of packed)opened.set(state.tmpl.id,(opened.get(state.tmpl.id)??0)+1);
+  const needed=units.reduce((sum,unit)=>sum+itemOccupiedVolume(unit),0n),weight=units.reduce((sum,unit)=>sum+BigInt(unit.w),0n);
+  const holds=(tmpl,unit)=>(!unit.eligibleTags.length||unit.eligibleTags.some(tag=>(tmpl.tags??[]).includes(tag)))
+    &&unit.rots.some(r=>fitsTemplateAlone(tmpl,rotate(unit.d,r).map(edge=>edge+2*clear)));
+  const couldHoldAll=tmpl=>volume(tmpl.d)>=needed&&(tmpl.max==null||BigInt(tmpl.max)>=weight)&&distinct.every(unit=>holds(tmpl,unit));
+  const byRoom=(a,b)=>{const left=volume(a.d),right=volume(b.d);return left<right?-1:left>right?1:0},byCost=(a,b)=>(a.cost_minor??0)-(b.cost_minor??0);
+  const inStock=templates.filter(tmpl=>(opened.get(tmpl.id)??0)<(tmpl.quantity??Infinity));
+  const cheapest=[...inStock].sort((a,b)=>byCost(a,b)||byRoom(a,b)||compareCodePoints(a.id,b.id));
+  const roomiest=[...inStock].sort((a,b)=>byRoom(b,a)||byCost(a,b)||compareCodePoints(a.id,b.id));
+  const chosen=cheapest.filter(couldHoldAll).slice(0,FINISHING_TYPES-1);
+  if(!chosen.length)return roomiest.filter(tmpl=>distinct.some(unit=>holds(tmpl,unit))).slice(0,FINISHING_TYPES);
+  const mostRoom=roomiest.find(couldHoldAll);
+  return chosen.includes(mostRoom)?chosen:[...chosen,mostRoom]
+}
 // One frame of the solve: the outermost call, a portfolio member or one start of a multi-start
 // run. Every frame reads the request into its model before it searches; `phase` is shared by
 // all frames of one call, its `solving` flips when the first search begins, and its `bound` is
@@ -3048,8 +3077,9 @@ function asRequestError(error){
 // null, before it searches, for a request the lattice cannot express in full. `startOrder`
 // is a multi-start run's say over one start's ordering: with `seen`, the start answers null
 // for an item-type sequence already in it and otherwise reports its own; with `swapAt`, the
-// start runs its ordering with that item and the next swapped.
-function solveFrame(req,clock,solverAlias,startIndex,sharedDeadline,measures,phase,addedBlockStart=false,startOrder=null){
+// start runs its ordering with that item and the next swapped. `cutPlan` marks the frame as the
+// finishing step: it continues that plan instead of building one.
+function solveFrame(req,clock,solverAlias,startIndex,sharedDeadline,measures,phase,addedBlockStart=false,startOrder=null,cutPlan=null){
 // Admit the doors here, beside the other request-admission checks, and not
 // where they are canonicalised. The container template is built after the
 // uniform-lattice fast path has already returned, so validating there let a request
@@ -3120,13 +3150,32 @@ const withAddedBlockStart=own=>{
   if(winnerIndex===1&&!own.unpriceableDetail&&(req.configuration?.alternatives??3)>1)winner.alternatives=[own];
   return winner
 };
+// A budget spent choosing among container types leaves units behind that a few more
+// placements would ship. This step does not choose: it tops up the container opened last, then
+// opens further ones, trying at most `FINISHING_TYPES` types a round. It runs on the answer the
+// portfolio returns only, so a start that packed everything is never replaced, and spends at
+// most one start's budget once more. That work is outside the reported counters, which stay
+// within the caller's limits, and the answer still says the budget stopped the search.
+const finishedOrder=answer=>{
+  if(answer.cutPlan===undefined||!answer.unpacked_items.length)return answer;
+  const greedy={...req,configuration:{...(req.configuration??{}),solvers:[],multi_start_orders:1,max_candidates_per_item:1,container_plan_beam_width:1,container_plan_node_limit:1}};
+  const finished=solveFrame(greedy,clock,'extreme_points',null,deadline,measures,phase,false,null,answer.cutPlan);
+  if(compareScore(finished.score,answer.score)>=0)return answer;
+  const stated=new Map(answer.unpacked_items.map(unit=>[unit.item_id,unit]));
+  finished.unpacked_items=finished.unpacked_items.map(unit=>stated.get(unit.item_id)??{...unit,reason:'effort_limit',details:[],proof:proofForReason('effort_limit',[])});
+  if(!finished.complete)finished.status=answer.status;
+  finished.algorithm=answer.algorithm;finished.termination=answer.termination;
+  if(answer.alternatives!==undefined)finished.alternatives=answer.alternatives;
+  return finished
+};
 const finalizeOutermost=answer=>{
   if(solverAlias!==null||startIndex!==null)return answer;
-  const result=addsBlockStart&&!latticeSettles(answer)?withAddedBlockStart(answer):answer;
+  const result=finishedOrder(addsBlockStart&&!latticeSettles(answer)?withAddedBlockStart(answer):answer);
   if(result.unpriceableDetail!=null)throw unpriceableRefusal(result.unpriceableDetail);
   // Belt and braces behind the portfolio branch's own filter: a sentinel-scored run
   // must never leave the outermost frame by any route.
   if(result.alternatives?.length)result.alternatives=result.alternatives.filter(a=>!a.unpriceableDetail);
+  for(const returned of [result,...(result.alternatives??[])])delete returned.cutPlan;
   return result
 };
 if(solverAlias===null&&requestedSolvers.length===0&&profile==='quality'){
@@ -4158,8 +4207,48 @@ for(const group of fixedGroups){const seeded={...group.tmpl,fixed:group.placemen
   inventory.set(seeded.id,inventory.get(seeded.id)-1);seq++;
   packed.push({...(trial===null?seedState(seeded).state:trial.state),seq});
   if(trial!==null)remaining.splice(0,remaining.length,...trial.next)}
+// What a container's rate table cannot price, or null where it can or the objective bills nothing.
+const unpricedDetail=c=>{
+  if(objective!=='lowest_landed_cost')return null;
+  const grams=billedGrams(heavier(c.payload+c.tmpl.tare,billedDimensionalWeight(c.tmpl,c.placements))),table=c.tmpl.rate;
+  if(table!=null&&chargeMinor(table,grams)!=null)return null;
+  // A missing table is already refused at admission, so `0` here is unreachable rather
+  // than a real bound -- but reading a bracket off `null` would replace the refusal
+  // with a TypeError, which is the one thing a refusal must not do. Rust, Python and PHP
+  // report the same `0` on the same unreachable branch.
+  return {id:c.tmpl.id,grams,bound:table==null?0:table.brackets[table.brackets.length-1]}
+};
 let cutFlags=null;
-if(containerPlanBeamWidth>1&&solverAlias!=='exact_small'){
+if(cutPlan!==null){
+  packed.splice(0,packed.length,...cutPlan.packed);
+  const left=new Set(cutPlan.remaining),byId=new Map(items.map(item=>[item.id,item]));
+  // The `volume` start's order, whatever the profile's first one is.
+  const volumeOrder=(a,b)=>leadOrder(a,b)||ascendingVolume(b,a)||(b.longest-a.longest)||compareWeights(b.w,a.w)||compareId(a.id,b.id);
+  remaining.splice(0,remaining.length,...items.filter(item=>left.has(item.id)).sort(volumeOrder));
+  // One container's trial, or null once the step's own budget or the clock is spent, or where
+  // nothing fits or the rate table cannot price what does: that would turn an answer into a refusal.
+  const filled=(tmpl,units)=>{
+    if(deadline.expired())timeLimitReached=true;
+    if(timeLimitReached||effortStops())return null;
+    const {trial}=trialFor(tmpl,units);
+    return trial.state.placements.length&&unpricedDetail(trial.state)==null?trial:null};
+  if(packed.length>fixedGroups.length){
+    const last=packed[packed.length-1],tmpl=templates.find(c=>c.id===last.tmpl.id);
+    const units=[...last.placements.map(p=>byId.get(p.item.id)),...remaining].sort(volumeOrder),trial=filled(tmpl,units);
+    if(trial!==null&&trial.state.placements.length>last.placements.length){packed[packed.length-1]=trial.state;remaining.splice(0,remaining.length,...trial.next)}
+  }
+  while(remaining.length&&packed.length<maxContainers){
+    let best=null,bestScore=null;
+    for(const tmpl of finishingTypes(remaining,packed,templates,clear)){
+      const trial=filled(tmpl,remaining);if(trial===null)continue;
+      const score=roundScore(trial,remaining);
+      if(bestScore===null||compareRound(score,bestScore)<0){best=trial;bestScore=score}
+      if(!trial.next.length)break;
+    }
+    if(best===null)break;
+    packed.push(best.state);remaining.splice(0,remaining.length,...best.next);
+  }
+}else if(containerPlanBeamWidth>1&&solverAlias!=='exact_small'){
   const initial={packed:packed.slice(),remaining:remaining.slice(),inventory:new Map(inventory),seq};let beam=fixedReached?[]:[initial],incumbent=initial,planNodes=0;
   // A beam wider than its node budget used to stop after trying the first
   // container in static order, so the order chose it, not the objective. The budget is at
@@ -4294,16 +4383,7 @@ for(const c of packed){scoreCost+=c.tmpl.cost_minor??0;
 // point (second review). The detail rides the result as a non-enumerable property
 // below, a search device that never serializes.
 let unpriceableDetail=null;
-if(objective==='lowest_landed_cost')for(const c of packed){
-  const grams=billedGrams(heavier(c.payload+c.tmpl.tare,billedDimensionalWeight(c.tmpl,c.placements))),table=c.tmpl.rate;
-  if(table!=null&&chargeMinor(table,grams)!=null)continue;
-  // A missing table is already refused at admission, so `0` here is unreachable rather
-  // than a real bound -- but reading a bracket off `null` would replace the refusal
-  // with a TypeError, which is the one thing a refusal must not do. Rust, Python and PHP
-  // report the same `0` on the same unreachable branch.
-  unpriceableDetail={id:c.tmpl.id,grams,bound:table==null?0:table.brackets[table.brackets.length-1]};
-  break
-}
+for(const c of packed){unpriceableDetail=unpricedDetail(c);if(unpriceableDetail!=null)break}
 const status=unpacked.length?(timeLimitReached?'time_limit':'best_found'):'feasible',complete=!unpacked.length,effortLimitReached=effortStopped;
 const solverName=solverAlias?`${solverAlias}:javascript_fallback`:'javascript_fallback';
 const starts=[{id:solverName,started:true,completed:!timeLimitReached&&!effortLimitReached,truncated:timeLimitReached||effortLimitReached,selected:true,global_deadline_reached:timeLimitReached}],termination=aggregateTermination(starts);if(effortLimitReached&&!timeLimitReached)termination.code='effort_limit';
@@ -4311,6 +4391,8 @@ const scoreValueForgone=remaining.reduce((sum,i)=>sum+(i.value??0),0);
 const defaultScore=[unpacked.length,containers.length,scoreCost,scoreUnused,scoreHeight],score=objective==='lowest_cost'?[defaultScore[0],defaultScore[2],defaultScore[1],defaultScore[3],defaultScore[4]]:objective==='shipping_cost'?[defaultScore[0],exactTicks(scoreBillable),defaultScore[1],defaultScore[3],defaultScore[4]]:objective==='lowest_landed_cost'?[defaultScore[0],reportedLanded(scoreLanded),defaultScore[1],defaultScore[3],defaultScore[4]]:objective==='open_dimension_height'?[defaultScore[0],scoreAchievedHeight,defaultScore[1],defaultScore[2],defaultScore[3]]:objective==='maximum_value'?[defaultScore[0],scoreValueForgone,defaultScore[1],defaultScore[2],defaultScore[3]]:byVolume?[unpackedVolumePpm(nominalVolume(remaining),requestedVolume),defaultScore[0],defaultScore[1],defaultScore[2],defaultScore[3]]:defaultScore;
 const result={status,feasibility:{code:complete?'feasible':'unknown'},termination,optimality:{code:complete?'not_proven':'best_found'},complete,objective,algorithm:{profile:req.configuration?.solver_profile??'balanced',solver:solverName,duration_ms:0,seed:req.configuration?.seed??42,time_limit_reached:timeLimitReached,effort_limit_reached:effortLimitReached,candidates_evaluated:metrics.feasible_candidates,placements_attempted:metrics.orientations_considered,metrics},summary:{container_count:containers.length,packed_item_count:items.length-unpacked.length,unpacked_item_count:unpacked.length},score,containers,unpacked_items:unpacked,catalog_versions_used:catalogVersionsUsed(req.catalog_versions_used),warnings:['JavaScript fallback is active; build the Rust addon for the native portfolio'],alternatives:[]};
 if(unpriceableDetail!=null)Object.defineProperty(result,'unpriceableDetail',{value:unpriceableDetail,enumerable:false,writable:false,configurable:true});
+// What the finishing step continues from: a search device, so it never serializes either.
+if(effortStopped&&remaining.length&&cutPlan===null)Object.defineProperty(result,'cutPlan',{value:{packed,remaining:remaining.map(item=>item.id)},enumerable:false,configurable:true});
 return finalizeOutermost(result)}
 
 function resultTicks(value,name){
