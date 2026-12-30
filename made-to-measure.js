@@ -41,6 +41,9 @@ export function perSquareMetre(rate, area) {
 /** A box's price: the container's fee plus its material, rounded up. Grows with every side. */
 export const boxCost = (price, fee, sides) => BigInt(fee) + perSquareMetre(price, surfaceArea(sides));
 
+/** A box's weight: the declared tare plus its board, rounded up. Grows with every side. */
+export const boxTare = (rate, declaredTare, sides) => BigInt(declaredTare) + perSquareMetre(rate, surfaceArea(sides));
+
 /** The smallest non-negative c with c^3 >= value: doubling, then bisection, O(log value) steps. */
 export function icbrtCeil(value) {
   let high = 1n;

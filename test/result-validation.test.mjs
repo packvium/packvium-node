@@ -162,7 +162,9 @@ test('the real addon judges a packed result valid and a broken one not', (t) => 
   const broken = structuredClone(result);
   const placements = broken.containers[0].placements;
   placements[1].position = structuredClone(placements[0].position);
-  assert.deepEqual(validateWith(native, REQUEST, broken).map((issue) => issue.code), ['collision']);
+  // As above: two cubes in one place name the same placement.
+  placements[1].placement_id = placements[0].placement_id;
+  assert.deepEqual(validateWith(native, REQUEST, broken).map((issue) => issue.code), ['collision', 'duplicate_placement_id']);
 });
 
 // (audit F5): the void-fill reserve is `floor(volume * ppm / 10^6)` with the solvers'

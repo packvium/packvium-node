@@ -4,6 +4,25 @@ What changed in `@packvium/engine` on npm, release by release. The format follow
 [Keep a Changelog](https://keepachangelog.com/1.1.0/) and this project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.15.0]
+
+Budgeted orders are finished, and a made-to-measure box is filled under a small budget. No API
+change.
+
+### Fixed
+
+- An order whose `effort_budget` ran out is finished by one bounded step instead of left with units
+  behind.
+- With WebAssembly, a made-to-measure box is filled under a small budget, and `top_load` is
+  reported by the block solver.
+
+### Changed
+
+- With WebAssembly, an execution plan reads `12.0` as 12, as without it.
+- A fraction with more than 4,300 digits on a side is refused.
+- The board of a made-to-measure box counts in the weight ceiling of 2^63 − 1 ticks, so a
+  request past it is refused.
+
 ## [1.14.1]
 
 Fixes found in 1.14.0 and earlier code. No API change.
